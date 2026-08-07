@@ -105,6 +105,7 @@ uv run pytest experiments/v0_1 experiments/v0_6_encoding experiments/v0_7_cifar_
 
 | Doc | Content |
 |------|---------|
+| **[docs/TALLYNET_NAMING.md](docs/TALLYNET_NAMING.md)** | **TallyNet** naming rationale (tally-coded multi-bit weight architecture) |
 | **[docs/SWARM_OPTIMIZER.md](docs/SWARM_OPTIMIZER.md)** | **Swarm in depth:** terminology, codings, updates, trade-offs |
 | **[docs/UNARY_SWARM_TERMINOLOGY.md](docs/UNARY_SWARM_TERMINOLOGY.md)** | Frozen Unary Swarm terms (weight / swarm / link / XOR path) |
 | **[docs/UNARY_SWARM_EXPERIMENT_PLAN.md](docs/UNARY_SWARM_EXPERIMENT_PLAN.md)** | Unary Swarm experiment plan (WP-U0–U5) |

@@ -20,6 +20,8 @@ floating-point baselines.
 
 | Doc | Purpose |
 |-----|---------|
+| **[TALLYNET_NAMING.md](TALLYNET_NAMING.md)** | **TallyNet** naming rationale (architecture: tally-coded multi-bit weights) |
+| Sibling **[tallynet](../../tallynet)** repo | Standalone TallyNet package (`TallyLinear`, demos) extracted from this project |
 | **[SWARM_OPTIMIZER.md](SWARM_OPTIMIZER.md)** | **Swarm optimizer:** terminology, codings, updates, trade-offs, reasonings |
 | **[UNARY_SWARM_TERMINOLOGY.md](UNARY_SWARM_TERMINOLOGY.md)** | **Frozen** Unary Swarm vocabulary (weight / swarm / link / link value; XOR path) |
 | **[UNARY_SWARM_EXPERIMENT_PLAN.md](UNARY_SWARM_EXPERIMENT_PLAN.md)** | Unary Swarm experiment ladder (WP-U0–U5, `v0_8`…`v0_12`) |
