@@ -56,3 +56,18 @@ Raw JSON: `results/v0_16_latent_free_assembly/controls_controls.json`
    - Because `Motif-ED` still stores a **per-weight `int8` residual** (`1.00 B/conn`), motifs only cut training state by **5%** (`1.131 → 1.073 B/conn`) while costing **−2.93 pp** at equal width (`83.93% → 81.00%`).
    - Even at **matched inference weight bits (`~2.15M` bits)**, `scalar_ed_iso_shape_int8` (`82.05%` @ `2.35 MB` train RAM) beats `lf_iso_bits_K32_int8` (`81.00%` @ `5.54 MB` train RAM) by **+1.05 pp** using **2.4× less training memory** and **2.5× less compute**.
 3. **`int4` hysteresis + SR→RTN cooling helped (`+1.79 pp`: `72.70% → 74.49%`, final `swap=0.0000`)**, confirming our jitter diagnosis, but `int4` (`2.96 MB`, `74.49%`) still trails `scalar_ed_iso_shape_int8` (`2.35 MB`, `82.05%`).
+
+## Phase B — 3-Seed Confirmation (`seeds = {42, 0, 1}`, 40 epochs)
+
+Raw JSON: `results/v0_16_latent_free_assembly/controls_multiseed.json`
+
+| Arm | Connections | Infer bpw | Persistent MB | Per-seed acc (`42, 0, 1`) | Mean ± std | $\Delta$ vs `fp32_adam` | $\Delta$ vs `bit_1bpw` |
+|---|---:|---:|---:|---|---:|---:|---:|
+| `fp32_adam` | 2,175,168 | 32.000 | 24.91 | `0.8581, 0.8520, 0.8534` | **85.45% ± 0.26%** | — | +5.46 pp |
+| `bit_1bpw` (1-bit STE + Adam) | 2,175,168 | 1.000 | 24.91 | `0.7998, 0.7998, 0.8000` | **79.99% ± 0.01%** | −5.46 pp | — |
+| **`scalar_ed_wide_int8`** (no motifs) | 5,416,488 | 1.000 | **5.84** (`4.3× less`) | `0.8393, 0.8365, 0.8394` | **83.84% ± 0.13%** | **−1.61 pp** | **+3.85 pp** |
+| **`lf_iso_bits_K32_int8`** (Motif-ED) | 5,416,488 | **0.386** | **5.54** (`4.5× less`) | `0.8100, 0.8127, 0.8096` | **81.08% ± 0.14%** | −4.37 pp | **+1.09 pp** |
+
+All four arms are tightly separated across seeds (`std ≤ 0.26%`):
+- **`scalar_ed_wide_int8`** beats `bit_1bpw` by **+3.85 pp** (~30σ) in **4.3× less persistent training memory**, closing to **−1.61 pp** of full FP32 (`85.45%`).
+- **`lf_iso_bits_K32_int8`** beats `bit_1bpw` by **+1.09 pp** (~8σ) in **4.5× less persistent training memory** and **0.386 bpw**, while trailing `scalar_ed_wide_int8` by **−2.76 pp** (~15σ) at nearly the same persistent state (`5.54 MB` vs `5.84 MB`).

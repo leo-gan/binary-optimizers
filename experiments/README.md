@@ -20,7 +20,8 @@ discrete **optimizers** (latent-free). See the project [README](../README.md),
 | `v0_13_pathway` | Pathway optimizer + PathwayNorm; isolation **FAIL** (motif ≉ LN) |
 | `v0_14_motif_diagnostic` | Path B Stage 1: permutation-invariant motif reuse & zero-shot snapping (**STRUCTURAL PASS**) |
 | `v0_15_assembly_layer` | Path B Stage 2: from-scratch Assembly-by-Construction (**PASS**: 0.386 bpw iso-bits = 79.90% vs 79.98% 1-bit) |
-| `v0_16_latent_free_assembly` | Path B Stage 3A: latent-free Motif-ED (**PASS on int8**: `81.00%` @ `5.5 MB` & `82.43%` @ `11.2 MB` vs 1-bit `79.98%` @ `24.9 MB`) |
+| `v0_16_latent_free_assembly` | Path B Stage 3A: latent-free Motif-ED & Scalar-ED controls (`83.84%` Scalar-ED @ `5.8 MB` vs `85.45%` FP32 @ `24.9 MB`) |
+| `v0_17_timr_crossover` | TIMR crossover vs. FP32 (**PASS**: 1.58-bit `TernaryED` `85.98%` @ `6.5 MB` & `86.85%` @ `13.2 MB` vs FP32 `85.81%` @ `24.9 MB`) |
 | `ste_vs_swarm` | Optional STE comparison (not the main goal) |
 
 Each package has `PROTOCOL.md`, `train.py`, and usually tests. Shared helpers:
