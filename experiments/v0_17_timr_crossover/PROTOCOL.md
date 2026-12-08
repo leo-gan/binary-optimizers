@@ -3,7 +3,7 @@
 **Path:** `experiments/v0_17_timr_crossover/`  
 **Core module:** `experiments/v0_17_timr_crossover/ternary_ed.py`  
 **Runner:** `experiments/v0_17_timr_crossover/train.py`  
-**Results:** `results/v0_17_timr_crossover/summary.json` (+ `RESULTS.md`)
+**Results:** `results/v0_17_timr_crossover/multiseed_summary.json` (and `summary.json`) + `RESULTS.md`
 
 ## Question
 
@@ -35,13 +35,14 @@ Now we test the **TIMR crossover hypothesis** directly:
   3. Ternary snap: $w_{\text{new}} = \mathrm{round}(\mathrm{clip}(u, -1, 1)) \in \{-1, 0, +1\}$.
   4. Exact error diffusion: $e_{\text{new}} = \mathrm{SR}_{\text{int8}}(\mathrm{clip}(u - w_{\text{new}}, -e_{\max}, e_{\max}))$.
 
-## Arms (CIFAR-10, 40 epochs, seed 42)
+## Arms (CIFAR-10, 40 epochs, 3-seed confirmation: seeds `42, 0, 1`)
 
-| Arm | Shape | Connections | Persistent MB (vs FP32) | Source |
+| Arm | Shape | Connections | Persistent MB (vs FP32 Adam) | Source |
 |---|---|---:|---:|---|
-| `fp32_adam` | `64,128,256` | 2,175,168 | `24.91 MB` (`1.00×`) | Reused `v0_16` (`85.81%`) |
-| `bit_1bpw` | `64,128,256` | 2,175,168 | `24.91 MB` (`1.00×`) | Reused `v0_15` (`79.98%`) |
-| `scalar_ed_1bit_5M` | `104,200,408` | 5,416,488 | `5.84 MB` (`0.23×`) | Reused `v0_16` (`83.93%`) |
+| `fp32_adam` | `64,128,256` | 2,175,168 | `24.91 MB` (`1.00×`) | Reused `v0_16` (`85.45% ± 0.26%`) |
+| `fp32_sgd_m` | `64,128,256` | 2,175,168 | `16.61 MB` (`0.67×`) | New (`SGD lr=0.05, mom=0.9, wd=5e-4`) |
+| `bit_1bpw` | `64,128,256` | 2,175,168 | `24.91 MB` (`1.00×`) | Reused `v0_15`/`v0_16` (`79.99% ± 0.01%`) |
+| `scalar_ed_1bit_5M` | `104,200,408` | 5,416,488 | `5.84 MB` (`0.23×`) | Reused `v0_16` (`83.84% ± 0.13%`) |
 | `ternary_ed_5M` | `104,200,408` | 5,416,488 | `~6.5 MB` (`0.26×`) | New (iso-width vs 1-bit) |
 | `scalar_ed_1bit_11M` | `144,288,576` | 10,999,728 | `~11.8 MB` (`0.47×`) | New (TIMR crossover 1-bit) |
 | `ternary_ed_11M` | `144,288,576` | 10,999,728 | `~13.1 MB` (`0.53×`) | New (TIMR crossover 1.58-bit) |
@@ -50,12 +51,13 @@ Now we test the **TIMR crossover hypothesis** directly:
 
 - **TIMR Crossover PASS:** `scalar_ed_1bit_11M` or `ternary_ed_11M` matches or
   beats `fp32_adam` (**≥ 85.45%** 3-seed mean / **≥ 85.81%** seed-42) using
-  **≤ 55% of `fp32_adam`'s persistent training state** (`< 13.5 MB` vs `24.91 MB`).
-- **Ternary Advantage Check:** `ternary_ed_5M` beats `scalar_ed_1bit_5M` (`83.93%`).
+  **≤ 55% of `fp32_adam`'s persistent training state** (`< 13.5 MB` vs `24.91 MB`),
+  and approaches or beats `fp32_sgd_m` (`16.61 MB`).
+- **Ternary Advantage Check:** `ternary_ed_5M` beats `scalar_ed_1bit_5M` (`83.84%`).
 
 ## Reproduce
 
 ```bash
 pytest experiments/v0_17_timr_crossover/test_v0_17_timr_crossover.py -q
-.venv/bin/python experiments/v0_17_timr_crossover/train.py
+.venv/bin/python experiments/v0_17_timr_crossover/train.py --seeds 42 0 1
 ```
