@@ -18,6 +18,9 @@ discrete **optimizers** (latent-free). See the project [README](../README.md),
 | `v0_7_cifar_encoding` | WP3 sparse CIFAR fixed vs exp/mant |
 | `v0_8_unary_link` … `v0_12_unary_cifar` | Unary link Swarm ladder |
 | `v0_13_pathway` | Pathway optimizer + PathwayNorm; isolation **FAIL** (motif ≉ LN) |
+| `v0_14_motif_diagnostic` | Path B Stage 1: permutation-invariant motif reuse & zero-shot snapping (**STRUCTURAL PASS**) |
+| `v0_15_assembly_layer` | Path B Stage 2: from-scratch Assembly-by-Construction (**PASS**: 0.386 bpw iso-bits = 79.90% vs 79.98% 1-bit) |
+| `v0_16_latent_free_assembly` | Path B Stage 3A: latent-free Motif-ED (**PASS on int8**: `81.00%` @ `5.5 MB` & `82.43%` @ `11.2 MB` vs 1-bit `79.98%` @ `24.9 MB`) |
 | `ste_vs_swarm` | Optional STE comparison (not the main goal) |
 
 Each package has `PROTOCOL.md`, `train.py`, and usually tests. Shared helpers:
