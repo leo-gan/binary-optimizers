@@ -1,25 +1,37 @@
-# v0.17 Results — TIMR Crossover vs. Full-Precision FP32
+# v0.17 Results — 3-Seed TIMR Crossover vs. Full-Precision FP32
 
-**Dataset:** CIFAR-10 (40 epochs, seed 42)  
+**Dataset:** CIFAR-10 (40 epochs, seeds `42, 0, 1`)  
 **Device:** `cuda` (`NVIDIA RTX A2000 8GB Laptop GPU`)  
-**Raw JSON:** `results/v0_17_timr_crossover/summary.json`
+**Raw JSON:** `results/v0_17_timr_crossover/multiseed_summary.json`
 
-| Arm | Shape | Connections | Infer bpw | Persistent MB (vs FP32) | B/conn | Sparsity | Best acc | Δ vs FP32 |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| `fp32_adam` | `64,128,256` | 2,175,168 | 32.00 | 24.91 (1.0×) | 12.007 | — | **0.8581** | — |
-| `bit_1bpw` | `64,128,256` | 2,175,168 | 1.00 | 24.91 (1.0× less) | 12.007 | — | **0.7998** | **-5.83 pp** |
-| `scalar_ed_1bit_5M` | `104,200,408` | 5,416,488 | 1.00 | 5.84 (4.3× less) | 1.131 | — | **0.8393** | **-1.88 pp** |
-| `ternary_ed_5M` | `104,200,408` | 5,416,488 | 1.58 | 6.49 (3.8× less) | 1.256 | 23.0% | **0.8598** | **+0.17 pp** |
-| `scalar_ed_1bit_11M` | `144,288,576` | 10,999,728 | 1.00 | 11.84 (2.1× less) | 1.129 | — | **0.8487** | **-0.94 pp** |
-| `ternary_ed_11M` | `144,288,576` | 10,999,728 | 1.58 | 13.15 (1.9× less) | 1.254 | 23.0% | **0.8685** | **+1.04 pp** |
+| Arm | Shape | Connections | Infer bpw | Persistent MB (vs Adam) | B/conn | Mean ± std | Δ vs Adam | Δ vs SGD-M | Peak VRAM (MB) | Time (s) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `fp32_adam` | `64,128,256` | 2,175,168 | 32.00 | 24.91 (1.0×) | 12.007 | **0.8545 ± 0.0026** | — | **-1.85 pp** | — | — |
+| `fp32_sgd_m` | `64,128,256` | 2,175,168 | 32.00 | 16.61 (1.5× less) | 8.005 | **0.8730 ± 0.0036** | **+1.85 pp** | — | 312.4 | 225.7 |
+| `bit_1bpw` | `64,128,256` | 2,175,168 | 1.00 | 24.91 (1.0× less) | 12.007 | **0.7999 ± 0.0001** | **-5.46 pp** | **-7.31 pp** | — | — |
+| `scalar_ed_1bit_5M` | `104,200,408` | 5,416,488 | 1.00 | 5.84 (4.3× less) | 1.131 | **0.8384 ± 0.0013** | **-1.61 pp** | **-3.46 pp** | — | — |
+| `ternary_ed_5M` | `104,200,408` | 5,416,488 | 1.58 | 6.49 (3.8× less) | 1.256 | **0.8584 ± 0.0020** | **+0.39 pp** | **-1.46 pp** | 494.4 | 580.9 |
+| `scalar_ed_1bit_11M` | `144,288,576` | 10,999,728 | 1.00 | 11.84 (2.1× less) | 1.129 | **0.8510 ± 0.0025** | **-0.35 pp** | **-2.20 pp** | — | 955.1 |
+| `ternary_ed_11M` | `144,288,576` | 10,999,728 | 1.58 | 13.15 (1.9× less) | 1.254 | **0.8697 ± 0.0016** | **+1.52 pp** | **-0.33 pp** | 711.2 | 949.5 |
 
-## Crossover Verdict: **PASS (1.58-bit TernaryED Beats Full-Precision FP32 in 1.9×–3.8× Less Persistent Training Memory)**
+## Per-Seed Breakdown
 
-1. **TIMR Crossover PASS (`ternary_ed_5M` & `ternary_ed_11M`):**
-   - `ternary_ed_5M` (`5.42M` connections, **`6.49 MB`** persistent = **3.8× less** than `fp32_adam`'s `24.91 MB`) already exceeds `fp32_adam` (`85.98%` vs `85.81%`, **+0.17 pp**).
-   - `ternary_ed_11M` (`11.0M` connections, **`13.15 MB`** persistent = **1.9× less** / 52.8% of `fp32_adam`'s `24.91 MB`) reaches **`86.85%`**, beating `fp32_adam` by **+1.04 pp** on seed 42 (and **+1.40 pp** over `fp32_adam`'s 3-seed mean `85.45%` from `v0_16`).
-2. **Ternary Advantage Check PASS (`+2.05 pp` / `+1.98 pp` over 1-bit at matched width):**
-   - At `5.42M` connections: `ternary_ed_5M` (`85.98%`, `6.49 MB`) beats `scalar_ed_1bit_5M` (`83.93%`, `5.84 MB`) by **+2.05 pp**, naturally settling at **23.0% zero sparsity**.
-   - At `11.0M` connections: `ternary_ed_11M` (`86.85%`, `13.15 MB`) beats `scalar_ed_1bit_11M` (`84.87%`, `11.84 MB`) by **+1.98 pp**. Pure 1-bit `ScalarED` improved monotonically with width (`82.05% → 83.93% → 84.87%`) but stayed `−0.94 pp` short of `fp32_adam` at `11M`, confirming ParetoQ's 1.58-bit > 1-bit finding inside a latent-free Error-Diffusion optimizer.
-3. **Honest Peak-VRAM Caveat:**
-   - Persistent weight + optimizer state dropped **3.8×** (`6.49 MB`) and **1.9×** (`13.15 MB`) below `fp32_adam` (`24.91 MB`), while widening conv channels at batch 128 raised peak GPU VRAM (`494.4 MB` for `ternary_ed_5M`, `711.5 MB` for `ternary_ed_11M` vs `203.0 MB` for `bit_1bpw`) due to activation tensors and transient FP32 backward gradients. On large linear/Transformer layers with activation checkpointing and fused per-layer steps, the `~9.6×` persistent byte-per-connection cut (`12.01 → 1.25 B/conn`) directly governs total memory.
+| Arm | Per-seed acc (`42, 0, 1`) | Mean sparsity |
+|---|---|---:|
+| `fp32_adam` | 0.8581, 0.8520, 0.8534 | — |
+| `fp32_sgd_m` | 0.8746, 0.8764, 0.8681 | — |
+| `bit_1bpw` | 0.7998, 0.7998, 0.8000 | — |
+| `scalar_ed_1bit_5M` | 0.8393, 0.8365, 0.8394 | — |
+| `ternary_ed_5M` | 0.8598, 0.8598, 0.8555 | 23.0% |
+| `scalar_ed_1bit_11M` | 0.8487, 0.8545, 0.8498 | — |
+| `ternary_ed_11M` | 0.8685, 0.8720, 0.8685 | 23.0% |
+
+## Crossover Verdict
+
+1. **vs. `fp32_adam` (0.8545 @ 24.91 MB):** `ternary_ed_11M` reaches **0.8697 ± 0.0016** @ **13.15 MB** (1.9× less persistent RAM, **+1.52 pp**) → **PASS**.
+2. **vs. `fp32_sgd_m` (0.8730 @ 16.61 MB):** `ternary_ed_11M` uses 1.26× less persistent RAM and differs by **-0.33 pp** (trails SGD+momentum).
+3. **Ternary vs. 1-bit `ScalarED` at matched width:** `ternary_ed_5M` vs `scalar_ed_1bit_5M` = **+2.00 pp** (0.8584 vs 0.8384); at 11M: **+1.87 pp** (0.8697 vs 0.8510).
+4. **Interpretation & Tradeoffs:**
+   - Even at `5.42M` connections (`6.49 MB` persistent, **3.8× less** than `fp32_adam` and **2.6× less** than `fp32_sgd_m`), `ternary_ed_5M` (`0.8584 ± 0.0020`) edges out `fp32_adam` (`0.8545 ± 0.0026`).
+   - Adding a fair memory-lean vision baseline (`fp32_sgd_m`, `16.61 MB`, `8.005 B/c`) raises the FP32 bar on CIFAR-10 ConvNet from `85.45%` to **`87.30% ± 0.36%`**. At `13.15 MB` (`1.26×` less persistent state), `ternary_ed_11M` (`86.97% ± 0.16%`) closes to within **−0.33 pp** (within 1σ of `fp32_sgd_m`).
+   - **Wall-clock & Peak VRAM caveat:** Because `TernaryEDConvNet` unpacks trits to FP32 and runs wider convs without activation checkpointing or fused layerwise updates, `ternary_ed_11M` uses higher peak GPU VRAM (`711.2 MB` vs `312.4 MB` for `fp32_sgd_m`) and `~4.2×` longer wall-clock (`949.5 s` vs `225.7 s`). Addressing peak GPU VRAM directly is the goal of `v0_18` (Transformer LM).
