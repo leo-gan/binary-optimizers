@@ -1,23 +1,33 @@
-\begin{thebibliography}{26}
+\begin{thebibliography}{32}
 \providecommand{\natexlab}[1]{#1}
 \providecommand{\url}[1]{\texttt{#1}}
 \expandafter\ifx\csname urlstyle\endcsname\relax
   \providecommand{\doi}[1]{doi: #1}\else
   \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
 
+\bibitem[Anastassiou(1989)]{anastassiou1989error}
+Dimitris Anastassiou.
+\newblock Error diffusion coding for {A/D} conversion.
+\newblock \emph{IEEE Transactions on Circuits and Systems}, 36\penalty0 (9):\penalty0 1175--1186, 1989.
+
+\bibitem[Bengio et~al.(2013)Bengio, L{\'e}onard, and Courville]{bengio2013estimating}
+Yoshua Bengio, Nicholas L{\'e}onard, and Aaron Courville.
+\newblock Estimating or propagating gradients through stochastic neurons for conditional computation.
+\newblock \emph{arXiv preprint arXiv:1308.3432}, 2013.
+
 \bibitem[Bonin(2026)]{bonin2026error}
 Pierre-Olivier Bonin.
 \newblock Error diffusion replaces latent weights: Training binary-weight language models on a few bits of dithered state.
-\newblock In \emph{NeurIPS Workshop on SLM-Agents}, 2026.
-\newblock arXiv:2610.34566.
+\newblock In \emph{SLM-Agents: 1st Workshop on {SLMs} for Agentic Systems, NeurIPS}, 2026.
+\newblock arXiv:2610.34566, \url{https://arxiv.org/abs/2610.34566}; OpenReview: \url{https://openreview.net/forum?id=ZtrJISn7LJ}.
 
 \bibitem[Chen et~al.(2016)Chen, Xu, Zhang, and Guestrin]{chen2016training}
 Tianqi Chen, Bing Xu, Chiyuan Zhang, and Carlos Guestrin.
 \newblock Training deep nets with sublinear memory cost.
 \newblock \emph{arXiv preprint arXiv:1604.06174}, 2016.
 
-\bibitem[Chen et~al.(2023)Chen, Liang, Huang, Real, Wang, Liu, Pham, Dong, Luong, Hsieh, Lu, and Le]{chen2023symbolic}
-Xiangning Chen, Chen Liang, Da~Huang, Esteban Real, Kaiyuan Wang, Yao Liu, Hieu Pham, Xuanyi Dong, Thang Luong, Cho-Jui Hsieh, Yifeng Lu, and Quoc~V. Le.
+\bibitem[Chen et~al.(2023)Chen, Liang, Huang, Real, Wang, Pham, Dong, Luong, Hsieh, Lu, and Le]{chen2023symbolic}
+Xiangning Chen, Chen Liang, Da~Huang, Esteban Real, Kaiyuan Wang, Hieu Pham, Xuanyi Dong, Thang Luong, Cho-Jui Hsieh, Yifeng Lu, and Quoc~V. Le.
 \newblock Symbolic discovery of optimization algorithms.
 \newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2023.
 
@@ -51,6 +61,16 @@ Itay Hubara, Matthieu Courbariaux, Daniel Soudry, Ran El-Yaniv, and Yoshua Bengi
 \newblock Binarized neural networks.
 \newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2016.
 
+\bibitem[Karimireddy et~al.(2019)Karimireddy, Rebjock, Stich, and Jaggi]{karimireddy2019error}
+Sai~Praneeth Karimireddy, Quentin Rebjock, Sebastian~U. Stich, and Martin Jaggi.
+\newblock Error feedback fixes {SignSGD} and other gradient compression schemes.
+\newblock In \emph{Proceedings of the 36th International Conference on Machine Learning (ICML)}, volume~97 of \emph{Proceedings of Machine Learning Research}, pages 3252--3261, 2019.
+
+\bibitem[Kingma and Ba(2015)]{kingma2015adam}
+Diederik~P. Kingma and Jimmy Ba.
+\newblock Adam: A method for stochastic optimization.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2015.
+
 \bibitem[Krizhevsky(2009)]{krizhevsky2009learning}
 Alex Krizhevsky.
 \newblock Learning multiple layers of features from tiny images.
@@ -76,20 +96,31 @@ Zechun Liu, Changsheng Zhao, Hanxian Huang, Sijia Chen, Jing Zhang, Jiawei Zhao,
 \newblock {ParetoQ}: Improving scaling laws in extremely low-bit {LLM} quantization.
 \newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2025.
 
+\bibitem[Loshchilov and Hutter(2019)]{loshchilov2019decoupled}
+Ilya Loshchilov and Frank Hutter.
+\newblock Decoupled weight decay regularization.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2019.
+
 \bibitem[Ma et~al.(2024)Ma, Wang, Ma, Wang, Wang, Huang, Dong, Wang, Xue, and Wei]{ma2024era}
 Shuming Ma, Hongyu Wang, Lingxiao Ma, Lei Wang, Wenhui Wang, Shaohan Huang, Li~Dong, Ruiping Wang, Jilong Xue, and Furu Wei.
 \newblock The era of 1-bit {LLMs}: All large language models are in 1.58 bits.
 \newblock \emph{arXiv preprint arXiv:2402.17764}, 2024.
 
-\bibitem[Mahoney(2011)]{mahoney2011large}
+\bibitem[Mahoney(2006)]{mahoney2011large}
 Matt Mahoney.
 \newblock Large text compression benchmark.
-\newblock \url{https://mattmahoney.net/dc/text.html}, 2011.
+\newblock \url{https://mattmahoney.net/dc/text.html}, 2006.
+\newblock Accessed December 2026.
 
 \bibitem[Nikdan et~al.(2026)Nikdan, Zandieh, Alistarh, and Mirrokni]{nikdan2026eco}
 Mahdi Nikdan, Amir Zandieh, Dan Alistarh, and Vahab Mirrokni.
 \newblock {ECO}: Quantized training without full-precision master weights.
-\newblock \emph{arXiv preprint arXiv:2601.22101}, 2026.
+\newblock In \emph{Proceedings of the 43rd International Conference on Machine Learning (ICML)}, volume 306 of \emph{Proceedings of Machine Learning Research}, pages 93212--93231, 2026.
+
+\bibitem[Ozkara et~al.(2025)Ozkara, Yu, and Park]{ozkara2025stochastic}
+Kaan Ozkara, Tao Yu, and Youngsuk Park.
+\newblock Stochastic rounding for {LLM} training: Theory and practice.
+\newblock In \emph{Proceedings of the 28th International Conference on Artificial Intelligence and Statistics (AISTATS)}, volume 258 of \emph{Proceedings of Machine Learning Research}, pages 4402--4410, 2025.
 
 \bibitem[Rastegari et~al.(2016)Rastegari, Ordonez, Redmon, and Farhadi]{rastegari2016xnor}
 Mohammad Rastegari, Vicente Ordonez, Joseph Redmon, and Ali Farhadi.
