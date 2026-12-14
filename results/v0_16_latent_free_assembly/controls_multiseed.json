@@ -1,0 +1,202 @@
+{
+  "phase": "multiseed",
+  "epochs": 40,
+  "controls_s42": [],
+  "multiseed": {
+    "fp32_adam": {
+      "seeds": [
+        {
+          "tag": "fp32_adam",
+          "seed": 42,
+          "best_test_acc": 0.8581,
+          "memory": {
+            "n_connections": 2175168,
+            "param_bytes": 8704256,
+            "buffer_bytes": 3608,
+            "opt_state_bytes": 17408552,
+            "persistent_bytes": 26116416,
+            "persistent_mb": 24.907,
+            "bytes_per_conn": 12.0066
+          },
+          "seconds": 0.0
+        },
+        {
+          "tag": "fp32_adam",
+          "seed": 0,
+          "best_test_acc": 0.852,
+          "memory": {
+            "n_connections": 2175168,
+            "param_bytes": 8704256,
+            "buffer_bytes": 3608,
+            "opt_state_bytes": 17408552,
+            "persistent_bytes": 26116416,
+            "persistent_mb": 24.907,
+            "bytes_per_conn": 12.0066
+          },
+          "seconds": 205.51
+        },
+        {
+          "tag": "fp32_adam",
+          "seed": 1,
+          "best_test_acc": 0.8534,
+          "memory": {
+            "n_connections": 2175168,
+            "param_bytes": 8704256,
+            "buffer_bytes": 3608,
+            "opt_state_bytes": 17408552,
+            "persistent_bytes": 26116416,
+            "persistent_mb": 24.907,
+            "bytes_per_conn": 12.0066
+          },
+          "seconds": 210.82
+        }
+      ],
+      "mean": 0.8545,
+      "std": 0.0026
+    },
+    "bit_1bpw": {
+      "seeds": [
+        {
+          "tag": "bit_1bpw",
+          "seed": 42,
+          "best_test_acc": 0.7998,
+          "memory": {
+            "n_connections": 2175168,
+            "param_bytes": 8704256,
+            "buffer_bytes": 3608,
+            "opt_state_bytes": 17408552,
+            "persistent_bytes": 26116416,
+            "persistent_mb": 24.907,
+            "bytes_per_conn": 12.0066
+          },
+          "seconds": 0.0
+        },
+        {
+          "tag": "bit_1bpw",
+          "seed": 0,
+          "best_test_acc": 0.7998,
+          "memory": {
+            "n_connections": 2175168,
+            "param_bytes": 8704256,
+            "buffer_bytes": 3608,
+            "opt_state_bytes": 17408552,
+            "persistent_bytes": 26116416,
+            "persistent_mb": 24.907,
+            "bytes_per_conn": 12.0066
+          },
+          "seconds": 227.06
+        },
+        {
+          "tag": "bit_1bpw",
+          "seed": 1,
+          "best_test_acc": 0.8,
+          "memory": {
+            "n_connections": 2175168,
+            "param_bytes": 8704256,
+            "buffer_bytes": 3608,
+            "opt_state_bytes": 17408552,
+            "persistent_bytes": 26116416,
+            "persistent_mb": 24.907,
+            "bytes_per_conn": 12.0066
+          },
+          "seconds": 228.5
+        }
+      ],
+      "mean": 0.7999,
+      "std": 0.0001
+    },
+    "scalar_ed_wide_int8": {
+      "seeds": [
+        {
+          "tag": "scalar_ed_wide_int8",
+          "seed": 42,
+          "best_test_acc": 0.8393,
+          "memory": {
+            "n_connections": 5416488,
+            "persistent_bytes": 6125061,
+            "persistent_mb": 5.841,
+            "bytes_per_conn": 1.1308
+          },
+          "seconds": 0.0
+        },
+        {
+          "tag": "scalar_ed_wide_int8",
+          "seed": 0,
+          "best_test_acc": 0.8365,
+          "memory": {
+            "n_connections": 5416488,
+            "persistent_bytes": 6125061,
+            "persistent_mb": 5.841,
+            "bytes_per_conn": 1.1308
+          },
+          "seconds": 535.88
+        },
+        {
+          "tag": "scalar_ed_wide_int8",
+          "seed": 1,
+          "best_test_acc": 0.8394,
+          "memory": {
+            "n_connections": 5416488,
+            "persistent_bytes": 6125061,
+            "persistent_mb": 5.841,
+            "bytes_per_conn": 1.1308
+          },
+          "seconds": 535.58
+        }
+      ],
+      "mean": 0.8384,
+      "std": 0.0013
+    },
+    "lf_iso_bits_K32_int8": {
+      "seeds": [
+        {
+          "tag": "lf_iso_bits_K32_int8",
+          "seed": 42,
+          "best_test_acc": 0.81,
+          "memory": {
+            "n_connections": 5416488,
+            "param_bytes": 13960,
+            "buffer_bytes": 5770230,
+            "opt_state_bytes": 27976,
+            "persistent_bytes": 5812166,
+            "persistent_mb": 5.543,
+            "bytes_per_conn": 1.0731
+          },
+          "seconds": 0.0
+        },
+        {
+          "tag": "lf_iso_bits_K32_int8",
+          "seed": 0,
+          "best_test_acc": 0.8127,
+          "memory": {
+            "n_connections": 5416488,
+            "param_bytes": 13960,
+            "buffer_bytes": 5770230,
+            "opt_state_bytes": 27976,
+            "persistent_bytes": 5812166,
+            "persistent_mb": 5.543,
+            "bytes_per_conn": 1.0731
+          },
+          "seconds": 578.72
+        },
+        {
+          "tag": "lf_iso_bits_K32_int8",
+          "seed": 1,
+          "best_test_acc": 0.8096,
+          "memory": {
+            "n_connections": 5416488,
+            "param_bytes": 13960,
+            "buffer_bytes": 5770230,
+            "opt_state_bytes": 27976,
+            "persistent_bytes": 5812166,
+            "persistent_mb": 5.543,
+            "bytes_per_conn": 1.0731
+          },
+          "seconds": 611.92
+        }
+      ],
+      "mean": 0.8108,
+      "std": 0.0014
+    }
+  }
+}
