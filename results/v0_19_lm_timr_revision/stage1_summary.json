@@ -1,0 +1,2307 @@
+{
+  "experiment": "v0_19_stage1",
+  "best_picks": {
+    "bf16_adamw_lr": 0.0004,
+    "bf16_adamw_bpc": 2.1763,
+    "bf16_adam8bit_lr": 0.0004,
+    "bf16_adam8bit_v_quant": "linear",
+    "bf16_adam8bit_bpc": 2.1817,
+    "ternary_adam8bit_lr": 0.03,
+    "ternary_adam8bit_v_quant": "log",
+    "ternary_adam8bit_bpc": 2.1915
+  },
+  "block_b_ta_lr": 0.03,
+  "block_b_v_quant": "linear",
+  "block_a_runs": [
+    {
+      "arm_id": "A_bf16_adamw_lr2e-4",
+      "size": "medium",
+      "mode": "bf16_adamw",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.0002,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.0234,
+      "final_val_bpc": 2.1943,
+      "best_val_bpc": 2.1943,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.000928,
+        0.001847,
+        0.003185,
+        0.00487,
+        0.00627,
+        0.008606,
+        0.010489,
+        0.012509,
+        0.014702,
+        0.016546
+      ],
+      "final_dynamics": {
+        "zero_frac": null,
+        "flip_rate": null,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 671.13,
+      "peak_reserved_mib": 800.0,
+      "nvml_proc_mib": null,
+      "seconds": 208.36,
+      "tokens_per_sec": 19658.7,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32385536,
+        "linear_persistent_bytes": 385351960,
+        "persistent_bytes": 388626804,
+        "persistent_mib": 370.623,
+        "bytes_per_linear_param": 12.0,
+        "total_bytes_per_param": 12.0
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.0234
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 103.59,
+          "train_loss": 1.6582,
+          "val_bpc": 2.5025,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 208.35,
+          "train_loss": 1.4473,
+          "val_bpc": 2.1943,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_bf16_adamw_lr4e-4",
+      "size": "medium",
+      "mode": "bf16_adamw",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.0004,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.0234,
+      "final_val_bpc": 2.1763,
+      "best_val_bpc": 2.1763,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.000928,
+        0.001847,
+        0.003185,
+        0.00487,
+        0.00627,
+        0.008606,
+        0.010489,
+        0.012509,
+        0.014702,
+        0.016546
+      ],
+      "final_dynamics": {
+        "zero_frac": null,
+        "flip_rate": null,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 671.13,
+      "peak_reserved_mib": 800.0,
+      "nvml_proc_mib": null,
+      "seconds": 210.04,
+      "tokens_per_sec": 19501.1,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32385536,
+        "linear_persistent_bytes": 385351960,
+        "persistent_bytes": 388626804,
+        "persistent_mib": 370.623,
+        "bytes_per_linear_param": 12.0,
+        "total_bytes_per_param": 12.0
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.0234
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 105.1,
+          "train_loss": 1.6214,
+          "val_bpc": 2.4741,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 210.04,
+          "train_loss": 1.4155,
+          "val_bpc": 2.1763,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_bf16_adamw_lr8e-4",
+      "size": "medium",
+      "mode": "bf16_adamw",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.0008,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.0234,
+      "final_val_bpc": 2.1836,
+      "best_val_bpc": 2.1836,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.000928,
+        0.001847,
+        0.003185,
+        0.00487,
+        0.00627,
+        0.008606,
+        0.010489,
+        0.012509,
+        0.014702,
+        0.016546
+      ],
+      "final_dynamics": {
+        "zero_frac": null,
+        "flip_rate": null,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 670.26,
+      "peak_reserved_mib": 836.0,
+      "nvml_proc_mib": null,
+      "seconds": 210.62,
+      "tokens_per_sec": 19447.2,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32385536,
+        "linear_persistent_bytes": 385351960,
+        "persistent_bytes": 388626804,
+        "persistent_mib": 370.623,
+        "bytes_per_linear_param": 12.0,
+        "total_bytes_per_param": 12.0
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.0234
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 105.17,
+          "train_loss": 1.6215,
+          "val_bpc": 2.4795,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 210.62,
+          "train_loss": 1.4213,
+          "val_bpc": 2.1836,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_bf16_adamw_lr1.5e-3",
+      "size": "medium",
+      "mode": "bf16_adamw",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.0015,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.0234,
+      "final_val_bpc": 2.2754,
+      "best_val_bpc": 2.2754,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.000928,
+        0.001847,
+        0.003185,
+        0.00487,
+        0.00627,
+        0.008606,
+        0.010489,
+        0.012509,
+        0.014702,
+        0.016546
+      ],
+      "final_dynamics": {
+        "zero_frac": null,
+        "flip_rate": null,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 670.26,
+      "peak_reserved_mib": 836.0,
+      "nvml_proc_mib": null,
+      "seconds": 211.25,
+      "tokens_per_sec": 19389.1,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32385536,
+        "linear_persistent_bytes": 385351960,
+        "persistent_bytes": 388626804,
+        "persistent_mib": 370.623,
+        "bytes_per_linear_param": 12.0,
+        "total_bytes_per_param": 12.0
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.0234
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 105.37,
+          "train_loss": 1.7049,
+          "val_bpc": 2.6088,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 211.25,
+          "train_loss": 1.4996,
+          "val_bpc": 2.2754,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_bf16_adam8bit_lin_lr2e-4",
+      "size": "medium",
+      "mode": "bf16_adam8bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.0002,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.0234,
+      "final_val_bpc": 2.1974,
+      "best_val_bpc": 2.1974,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.000928,
+        0.001847,
+        0.003185,
+        0.004868,
+        0.006267,
+        0.008601,
+        0.010484,
+        0.012503,
+        0.014689,
+        0.016532
+      ],
+      "final_dynamics": {
+        "zero_frac": null,
+        "flip_rate": null,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": 0.0
+      },
+      "peak_alloc_mib": 469.59,
+      "peak_reserved_mib": 536.0,
+      "nvml_proc_mib": null,
+      "seconds": 327.93,
+      "tokens_per_sec": 12490.6,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32385536,
+        "linear_persistent_bytes": 129454640,
+        "persistent_bytes": 132729484,
+        "persistent_mib": 126.581,
+        "bytes_per_linear_param": 4.0313,
+        "total_bytes_per_param": 4.0984
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.0234
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 163.91,
+          "train_loss": 1.6702,
+          "val_bpc": 2.5298,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 0.0
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 327.92,
+          "train_loss": 1.4427,
+          "val_bpc": 2.1974,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_bf16_adam8bit_lin_lr4e-4",
+      "size": "medium",
+      "mode": "bf16_adam8bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.0004,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.0234,
+      "final_val_bpc": 2.1817,
+      "best_val_bpc": 2.1817,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.000928,
+        0.001847,
+        0.003185,
+        0.004868,
+        0.006267,
+        0.008601,
+        0.010484,
+        0.012503,
+        0.014689,
+        0.016532
+      ],
+      "final_dynamics": {
+        "zero_frac": null,
+        "flip_rate": null,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": 0.0
+      },
+      "peak_alloc_mib": 469.59,
+      "peak_reserved_mib": 536.0,
+      "nvml_proc_mib": null,
+      "seconds": 329.72,
+      "tokens_per_sec": 12422.8,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32385536,
+        "linear_persistent_bytes": 129454640,
+        "persistent_bytes": 132729484,
+        "persistent_mib": 126.581,
+        "bytes_per_linear_param": 4.0313,
+        "total_bytes_per_param": 4.0984
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.0234
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 164.83,
+          "train_loss": 1.6299,
+          "val_bpc": 2.4827,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 0.0
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 329.71,
+          "train_loss": 1.42,
+          "val_bpc": 2.1817,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_bf16_adam8bit_lin_lr8e-4",
+      "size": "medium",
+      "mode": "bf16_adam8bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.0008,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.0234,
+      "final_val_bpc": 2.194,
+      "best_val_bpc": 2.194,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.000928,
+        0.001847,
+        0.003185,
+        0.004868,
+        0.006267,
+        0.008601,
+        0.010484,
+        0.012503,
+        0.014689,
+        0.016532
+      ],
+      "final_dynamics": {
+        "zero_frac": null,
+        "flip_rate": null,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": 0.0
+      },
+      "peak_alloc_mib": 469.59,
+      "peak_reserved_mib": 536.0,
+      "nvml_proc_mib": null,
+      "seconds": 329.97,
+      "tokens_per_sec": 12413.3,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32385536,
+        "linear_persistent_bytes": 129454640,
+        "persistent_bytes": 132729484,
+        "persistent_mib": 126.581,
+        "bytes_per_linear_param": 4.0313,
+        "total_bytes_per_param": 4.0984
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.0234
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 164.99,
+          "train_loss": 1.6494,
+          "val_bpc": 2.514,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 0.0
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 329.96,
+          "train_loss": 1.4311,
+          "val_bpc": 2.194,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_bf16_adam8bit_lin_lr1.5e-3",
+      "size": "medium",
+      "mode": "bf16_adam8bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.0015,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.0234,
+      "final_val_bpc": 2.3128,
+      "best_val_bpc": 2.3128,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.000928,
+        0.001847,
+        0.003185,
+        0.004868,
+        0.006267,
+        0.008601,
+        0.010484,
+        0.012503,
+        0.014689,
+        0.016532
+      ],
+      "final_dynamics": {
+        "zero_frac": null,
+        "flip_rate": null,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": 0.00041
+      },
+      "peak_alloc_mib": 469.59,
+      "peak_reserved_mib": 536.0,
+      "nvml_proc_mib": null,
+      "seconds": 329.99,
+      "tokens_per_sec": 12412.5,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32385536,
+        "linear_persistent_bytes": 129454640,
+        "persistent_bytes": 132729484,
+        "persistent_mib": 126.581,
+        "bytes_per_linear_param": 4.0313,
+        "total_bytes_per_param": 4.0984
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.0234
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 164.99,
+          "train_loss": 1.7341,
+          "val_bpc": 2.6537,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 2e-05
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 329.98,
+          "train_loss": 1.523,
+          "val_bpc": 2.3128,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 0.00041
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_bf16_adam8bit_log_lr8e-4",
+      "size": "medium",
+      "mode": "bf16_adam8bit",
+      "v_quant": "log",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.0008,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.0234,
+      "final_val_bpc": 2.1932,
+      "best_val_bpc": 2.1932,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.000928,
+        0.001847,
+        0.003185,
+        0.004868,
+        0.006267,
+        0.008601,
+        0.010484,
+        0.012503,
+        0.014689,
+        0.016532
+      ],
+      "final_dynamics": {
+        "zero_frac": null,
+        "flip_rate": null,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": 0.0
+      },
+      "peak_alloc_mib": 475.08,
+      "peak_reserved_mib": 538.0,
+      "nvml_proc_mib": null,
+      "seconds": 353.51,
+      "tokens_per_sec": 11586.7,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32385536,
+        "linear_persistent_bytes": 129454640,
+        "persistent_bytes": 132729484,
+        "persistent_mib": 126.581,
+        "bytes_per_linear_param": 4.0313,
+        "total_bytes_per_param": 4.0984
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.0234
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 176.78,
+          "train_loss": 1.6425,
+          "val_bpc": 2.5084,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 0.0
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 353.5,
+          "train_loss": 1.4422,
+          "val_bpc": 2.1932,
+          "dynamics": {
+            "zero_frac": null,
+            "flip_rate": null,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_ternary_adam8bit_lin_lr0.015",
+      "size": "medium",
+      "mode": "ternary_adam8bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.015,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.2062,
+      "best_val_bpc": 2.2062,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3337,
+        "flip_rate": 0.00014,
+        "residual_sat_frac": 0.00032,
+        "sqrt_v_zero_frac": 1e-05
+      },
+      "peak_alloc_mib": 450.04,
+      "peak_reserved_mib": 504.0,
+      "nvml_proc_mib": null,
+      "seconds": 394.06,
+      "tokens_per_sec": 10394.4,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 104409960,
+        "persistent_bytes": 107684804,
+        "persistent_mib": 102.696,
+        "bytes_per_linear_param": 3.2514,
+        "total_bytes_per_param": 3.3196
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 197.03,
+          "train_loss": 1.6928,
+          "val_bpc": 2.5645,
+          "dynamics": {
+            "zero_frac": 0.3336,
+            "flip_rate": 0.00072,
+            "residual_sat_frac": 0.00026,
+            "sqrt_v_zero_frac": 0.0
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 394.04,
+          "train_loss": 1.4518,
+          "val_bpc": 2.2062,
+          "dynamics": {
+            "zero_frac": 0.3337,
+            "flip_rate": 0.00014,
+            "residual_sat_frac": 0.00032,
+            "sqrt_v_zero_frac": 1e-05
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_ternary_adam8bit_lin_lr0.03",
+      "size": "medium",
+      "mode": "ternary_adam8bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.03,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.1916,
+      "best_val_bpc": 2.1916,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3302,
+        "flip_rate": 0.00037,
+        "residual_sat_frac": 0.00342,
+        "sqrt_v_zero_frac": 0.00022
+      },
+      "peak_alloc_mib": 450.04,
+      "peak_reserved_mib": 504.0,
+      "nvml_proc_mib": null,
+      "seconds": 394.11,
+      "tokens_per_sec": 10393.2,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 104409960,
+        "persistent_bytes": 107684804,
+        "persistent_mib": 102.696,
+        "bytes_per_linear_param": 3.2514,
+        "total_bytes_per_param": 3.3196
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 196.95,
+          "train_loss": 1.6546,
+          "val_bpc": 2.538,
+          "dynamics": {
+            "zero_frac": 0.3315,
+            "flip_rate": 0.00226,
+            "residual_sat_frac": 0.00506,
+            "sqrt_v_zero_frac": 1e-05
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 394.09,
+          "train_loss": 1.4262,
+          "val_bpc": 2.1916,
+          "dynamics": {
+            "zero_frac": 0.3302,
+            "flip_rate": 0.00037,
+            "residual_sat_frac": 0.00342,
+            "sqrt_v_zero_frac": 0.00022
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_ternary_adam8bit_lin_lr0.05",
+      "size": "medium",
+      "mode": "ternary_adam8bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.05,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.3066,
+      "best_val_bpc": 2.3066,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3158,
+        "flip_rate": 0.00052,
+        "residual_sat_frac": 0.00821,
+        "sqrt_v_zero_frac": 0.00164
+      },
+      "peak_alloc_mib": 450.04,
+      "peak_reserved_mib": 504.0,
+      "nvml_proc_mib": null,
+      "seconds": 394.27,
+      "tokens_per_sec": 10388.9,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 104409960,
+        "persistent_bytes": 107684804,
+        "persistent_mib": 102.696,
+        "bytes_per_linear_param": 3.2514,
+        "total_bytes_per_param": 3.3196
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 197.11,
+          "train_loss": 1.7497,
+          "val_bpc": 2.6721,
+          "dynamics": {
+            "zero_frac": 0.3214,
+            "flip_rate": 0.00318,
+            "residual_sat_frac": 0.01545,
+            "sqrt_v_zero_frac": 0.00075
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 394.25,
+          "train_loss": 1.5358,
+          "val_bpc": 2.3066,
+          "dynamics": {
+            "zero_frac": 0.3158,
+            "flip_rate": 0.00052,
+            "residual_sat_frac": 0.00821,
+            "sqrt_v_zero_frac": 0.00164
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_ternary_adam8bit_log_lr0.03",
+      "size": "medium",
+      "mode": "ternary_adam8bit",
+      "v_quant": "log",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.03,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.1915,
+      "best_val_bpc": 2.1915,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3303,
+        "flip_rate": 0.00035,
+        "residual_sat_frac": 0.00341,
+        "sqrt_v_zero_frac": 0.0
+      },
+      "peak_alloc_mib": 450.05,
+      "peak_reserved_mib": 504.0,
+      "nvml_proc_mib": null,
+      "seconds": 417.81,
+      "tokens_per_sec": 9803.4,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 104409960,
+        "persistent_bytes": 107684804,
+        "persistent_mib": 102.696,
+        "bytes_per_linear_param": 3.2514,
+        "total_bytes_per_param": 3.3196
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 208.85,
+          "train_loss": 1.6652,
+          "val_bpc": 2.5381,
+          "dynamics": {
+            "zero_frac": 0.3316,
+            "flip_rate": 0.00227,
+            "residual_sat_frac": 0.00503,
+            "sqrt_v_zero_frac": 0.0
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 417.79,
+          "train_loss": 1.4388,
+          "val_bpc": 2.1915,
+          "dynamics": {
+            "zero_frac": 0.3303,
+            "flip_rate": 0.00035,
+            "residual_sat_frac": 0.00341,
+            "sqrt_v_zero_frac": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "A_ternary_ed_depth_lr0.02",
+      "size": "medium",
+      "mode": "ternary_ed_158bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.02,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.2135,
+      "best_val_bpc": 2.2135,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3295,
+        "flip_rate": 0.00106,
+        "residual_sat_frac": 0.00081,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 382.3,
+      "peak_reserved_mib": 440.0,
+      "nvml_proc_mib": null,
+      "seconds": 342.04,
+      "tokens_per_sec": 11975.3,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 39180600,
+        "persistent_bytes": 42455444,
+        "persistent_mib": 40.489,
+        "bytes_per_linear_param": 1.2201,
+        "total_bytes_per_param": 1.3088
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 170.96,
+          "train_loss": 1.6727,
+          "val_bpc": 2.6015,
+          "dynamics": {
+            "zero_frac": 0.3301,
+            "flip_rate": 0.00508,
+            "residual_sat_frac": 0.00082,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 342.03,
+          "train_loss": 1.4797,
+          "val_bpc": 2.2135,
+          "dynamics": {
+            "zero_frac": 0.3295,
+            "flip_rate": 0.00106,
+            "residual_sat_frac": 0.00081,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    }
+  ],
+  "block_b_runs": [
+    {
+      "arm_id": "B_ternary_ed_nodepth_lr0.02",
+      "size": "medium",
+      "mode": "ternary_ed_158bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": false,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.02,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2428,
+      "final_val_bpc": 2.2166,
+      "best_val_bpc": 2.2166,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.95844,
+        2.30378,
+        3.743688,
+        5.405125,
+        6.873622,
+        8.493148,
+        10.294168,
+        11.751799,
+        13.358867,
+        15.157101
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3294,
+        "flip_rate": 0.0011,
+        "residual_sat_frac": 0.00078,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 382.06,
+      "peak_reserved_mib": 442.0,
+      "nvml_proc_mib": null,
+      "seconds": 339.81,
+      "tokens_per_sec": 12053.7,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 39180600,
+        "persistent_bytes": 42455444,
+        "persistent_mib": 40.489,
+        "bytes_per_linear_param": 1.2201,
+        "total_bytes_per_param": 1.3088
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2428
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 169.77,
+          "train_loss": 1.6981,
+          "val_bpc": 2.5848,
+          "dynamics": {
+            "zero_frac": 0.3301,
+            "flip_rate": 0.0053,
+            "residual_sat_frac": 0.00076,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 339.8,
+          "train_loss": 1.4593,
+          "val_bpc": 2.2166,
+          "dynamics": {
+            "zero_frac": 0.3294,
+            "flip_rate": 0.0011,
+            "residual_sat_frac": 0.00078,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_ed_nodepth_lr0.03",
+      "size": "medium",
+      "mode": "ternary_ed_158bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": false,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.03,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2428,
+      "final_val_bpc": 2.3036,
+      "best_val_bpc": 2.3036,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.95844,
+        2.30378,
+        3.743688,
+        5.405125,
+        6.873622,
+        8.493148,
+        10.294168,
+        11.751799,
+        13.358867,
+        15.157101
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3207,
+        "flip_rate": 0.00181,
+        "residual_sat_frac": 0.00228,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 382.06,
+      "peak_reserved_mib": 442.0,
+      "nvml_proc_mib": null,
+      "seconds": 340.36,
+      "tokens_per_sec": 12034.2,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 39180600,
+        "persistent_bytes": 42455444,
+        "persistent_mib": 40.489,
+        "bytes_per_linear_param": 1.2201,
+        "total_bytes_per_param": 1.3088
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2428
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 170.13,
+          "train_loss": 1.7526,
+          "val_bpc": 2.7132,
+          "dynamics": {
+            "zero_frac": 0.3233,
+            "flip_rate": 0.00867,
+            "residual_sat_frac": 0.00316,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 340.35,
+          "train_loss": 1.5325,
+          "val_bpc": 2.3036,
+          "dynamics": {
+            "zero_frac": 0.3207,
+            "flip_rate": 0.00181,
+            "residual_sat_frac": 0.00228,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_ed_depth_lr0.03",
+      "size": "medium",
+      "mode": "ternary_ed_158bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.03,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.2703,
+      "best_val_bpc": 2.2703,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.32,
+        "flip_rate": 0.00174,
+        "residual_sat_frac": 0.00222,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 382.06,
+      "peak_reserved_mib": 442.0,
+      "nvml_proc_mib": null,
+      "seconds": 340.17,
+      "tokens_per_sec": 12041.2,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 39180600,
+        "persistent_bytes": 42455444,
+        "persistent_mib": 40.489,
+        "bytes_per_linear_param": 1.2201,
+        "total_bytes_per_param": 1.3088
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 170.06,
+          "train_loss": 1.743,
+          "val_bpc": 2.6877,
+          "dynamics": {
+            "zero_frac": 0.3227,
+            "flip_rate": 0.00841,
+            "residual_sat_frac": 0.00309,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 340.15,
+          "train_loss": 1.5081,
+          "val_bpc": 2.2703,
+          "dynamics": {
+            "zero_frac": 0.32,
+            "flip_rate": 0.00174,
+            "residual_sat_frac": 0.00222,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_mom8bit_lr0.03",
+      "size": "medium",
+      "mode": "ternary_mom8bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.03,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 3.0985,
+      "best_val_bpc": 3.0985,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.2533,
+        "flip_rate": 0.00071,
+        "residual_sat_frac": 0.02187,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 421.45,
+      "peak_reserved_mib": 476.0,
+      "nvml_proc_mib": null,
+      "seconds": 364.95,
+      "tokens_per_sec": 11223.6,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 71795560,
+        "persistent_bytes": 75070404,
+        "persistent_mib": 71.593,
+        "bytes_per_linear_param": 2.2357,
+        "total_bytes_per_param": 2.3142
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 182.48,
+          "train_loss": 2.5572,
+          "val_bpc": 3.7562,
+          "dynamics": {
+            "zero_frac": 0.2547,
+            "flip_rate": 0.00345,
+            "residual_sat_frac": 0.05409,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 364.93,
+          "train_loss": 2.0552,
+          "val_bpc": 3.0985,
+          "dynamics": {
+            "zero_frac": 0.2533,
+            "flip_rate": 0.00071,
+            "residual_sat_frac": 0.02187,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_rms8bit_linear_lr0.03",
+      "size": "medium",
+      "mode": "ternary_rms8bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.03,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.1227,
+      "best_val_bpc": 2.1227,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3287,
+        "flip_rate": 0.00215,
+        "residual_sat_frac": 0.00147,
+        "sqrt_v_zero_frac": 0.00024
+      },
+      "peak_alloc_mib": 424.94,
+      "peak_reserved_mib": 476.0,
+      "nvml_proc_mib": null,
+      "seconds": 371.42,
+      "tokens_per_sec": 11028.0,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 71795560,
+        "persistent_bytes": 75070404,
+        "persistent_mib": 71.593,
+        "bytes_per_linear_param": 2.2357,
+        "total_bytes_per_param": 2.3142
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 185.66,
+          "train_loss": 1.5853,
+          "val_bpc": 2.4744,
+          "dynamics": {
+            "zero_frac": 0.33,
+            "flip_rate": 0.00807,
+            "residual_sat_frac": 0.00167,
+            "sqrt_v_zero_frac": 2e-05
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 371.4,
+          "train_loss": 1.384,
+          "val_bpc": 2.1227,
+          "dynamics": {
+            "zero_frac": 0.3287,
+            "flip_rate": 0.00215,
+            "residual_sat_frac": 0.00147,
+            "sqrt_v_zero_frac": 0.00024
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_adam_fp32_lr0.03",
+      "size": "medium",
+      "mode": "ternary_adam_fp32",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.03,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.1807,
+      "best_val_bpc": 2.1807,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.33,
+        "flip_rate": 0.00036,
+        "residual_sat_frac": 0.00341,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 639.21,
+      "peak_reserved_mib": 694.0,
+      "nvml_proc_mib": null,
+      "seconds": 357.48,
+      "tokens_per_sec": 11457.9,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 296082280,
+        "persistent_bytes": 299357124,
+        "persistent_mib": 285.489,
+        "bytes_per_linear_param": 9.2201,
+        "total_bytes_per_param": 9.2282
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 178.71,
+          "train_loss": 1.6384,
+          "val_bpc": 2.527,
+          "dynamics": {
+            "zero_frac": 0.3314,
+            "flip_rate": 0.00223,
+            "residual_sat_frac": 0.00508,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 357.47,
+          "train_loss": 1.4183,
+          "val_bpc": 2.1807,
+          "dynamics": {
+            "zero_frac": 0.33,
+            "flip_rate": 0.00036,
+            "residual_sat_frac": 0.00341,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_eco_lr0.005",
+      "size": "medium",
+      "mode": "ternary_eco_158bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.005,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.9066,
+      "best_val_bpc": 2.9066,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3334,
+        "flip_rate": 0.0,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 388.06,
+      "peak_reserved_mib": 444.0,
+      "nvml_proc_mib": null,
+      "seconds": 352.44,
+      "tokens_per_sec": 11621.8,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 39682360,
+        "persistent_bytes": 42957204,
+        "persistent_mib": 40.967,
+        "bytes_per_linear_param": 1.2357,
+        "total_bytes_per_param": 1.3242
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 176.15,
+          "train_loss": 2.0998,
+          "val_bpc": 3.1539,
+          "dynamics": {
+            "zero_frac": 0.3334,
+            "flip_rate": 0.0,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 352.43,
+          "train_loss": 1.8934,
+          "val_bpc": 2.9066,
+          "dynamics": {
+            "zero_frac": 0.3334,
+            "flip_rate": 0.0,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_eco_lr0.01",
+      "size": "medium",
+      "mode": "ternary_eco_158bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.01,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.9082,
+      "best_val_bpc": 2.9082,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3334,
+        "flip_rate": 0.0,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 388.06,
+      "peak_reserved_mib": 444.0,
+      "nvml_proc_mib": null,
+      "seconds": 352.79,
+      "tokens_per_sec": 11610.5,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 39682360,
+        "persistent_bytes": 42957204,
+        "persistent_mib": 40.967,
+        "bytes_per_linear_param": 1.2357,
+        "total_bytes_per_param": 1.3242
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 176.22,
+          "train_loss": 2.1008,
+          "val_bpc": 3.1553,
+          "dynamics": {
+            "zero_frac": 0.3334,
+            "flip_rate": 0.0,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 352.78,
+          "train_loss": 1.8981,
+          "val_bpc": 2.9082,
+          "dynamics": {
+            "zero_frac": 0.3334,
+            "flip_rate": 0.0,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_eco_lr0.02",
+      "size": "medium",
+      "mode": "ternary_eco_158bit",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.02,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.9067,
+      "best_val_bpc": 2.9067,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3334,
+        "flip_rate": 0.0,
+        "residual_sat_frac": null,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 388.06,
+      "peak_reserved_mib": 444.0,
+      "nvml_proc_mib": null,
+      "seconds": 354.95,
+      "tokens_per_sec": 11539.7,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 39682360,
+        "persistent_bytes": 42957204,
+        "persistent_mib": 40.967,
+        "bytes_per_linear_param": 1.2357,
+        "total_bytes_per_param": 1.3242
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 177.6,
+          "train_loss": 2.1033,
+          "val_bpc": 3.1565,
+          "dynamics": {
+            "zero_frac": 0.3334,
+            "flip_rate": 0.0,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 354.94,
+          "train_loss": 1.9011,
+          "val_bpc": 2.9067,
+          "dynamics": {
+            "zero_frac": 0.3334,
+            "flip_rate": 0.0,
+            "residual_sat_frac": null,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_lion_lr0.003",
+      "size": "medium",
+      "mode": "ternary_lion_ed",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.003,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.2328,
+      "best_val_bpc": 2.2328,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3354,
+        "flip_rate": 0.00018,
+        "residual_sat_frac": 0.00026,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 421.41,
+      "peak_reserved_mib": 476.0,
+      "nvml_proc_mib": null,
+      "seconds": 369.86,
+      "tokens_per_sec": 11074.3,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 71795000,
+        "persistent_bytes": 75069844,
+        "persistent_mib": 71.592,
+        "bytes_per_linear_param": 2.2357,
+        "total_bytes_per_param": 2.3142
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 184.96,
+          "train_loss": 1.7428,
+          "val_bpc": 2.6458,
+          "dynamics": {
+            "zero_frac": 0.3351,
+            "flip_rate": 0.00096,
+            "residual_sat_frac": 0.00013,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 369.85,
+          "train_loss": 1.4786,
+          "val_bpc": 2.2328,
+          "dynamics": {
+            "zero_frac": 0.3354,
+            "flip_rate": 0.00018,
+            "residual_sat_frac": 0.00026,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_lion_lr0.006",
+      "size": "medium",
+      "mode": "ternary_lion_ed",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.006,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.1934,
+      "best_val_bpc": 2.1934,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.3295,
+        "flip_rate": 0.00042,
+        "residual_sat_frac": 0.00545,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 421.41,
+      "peak_reserved_mib": 476.0,
+      "nvml_proc_mib": null,
+      "seconds": 369.86,
+      "tokens_per_sec": 11074.5,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 71795000,
+        "persistent_bytes": 75069844,
+        "persistent_mib": 71.592,
+        "bytes_per_linear_param": 2.2357,
+        "total_bytes_per_param": 2.3142
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 184.87,
+          "train_loss": 1.6952,
+          "val_bpc": 2.5636,
+          "dynamics": {
+            "zero_frac": 0.3325,
+            "flip_rate": 0.00239,
+            "residual_sat_frac": 0.00961,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 369.84,
+          "train_loss": 1.4394,
+          "val_bpc": 2.1934,
+          "dynamics": {
+            "zero_frac": 0.3295,
+            "flip_rate": 0.00042,
+            "residual_sat_frac": 0.00545,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    },
+    {
+      "arm_id": "B_ternary_lion_lr0.01",
+      "size": "medium",
+      "mode": "ternary_lion_ed",
+      "v_quant": "linear",
+      "weight_decay": 0.01,
+      "residual_depth_init": true,
+      "grad_checkpoint": true,
+      "seed": 42,
+      "lr_main": 0.01,
+      "lr_aux": 0.001,
+      "steps": 1000,
+      "warmup_steps": 50,
+      "batch_size": 8,
+      "seq_len": 512,
+      "tokens": 4096000,
+      "init_val_bpc": 8.2451,
+      "final_val_bpc": 2.3826,
+      "best_val_bpc": 2.3826,
+      "test_bpc": null,
+      "init_residual_vars": [
+        0.000404,
+        0.047869,
+        0.114486,
+        0.186059,
+        0.267373,
+        0.342781,
+        0.422399,
+        0.510653,
+        0.585146,
+        0.661616,
+        0.75209
+      ],
+      "final_dynamics": {
+        "zero_frac": 0.2732,
+        "flip_rate": 0.00056,
+        "residual_sat_frac": 0.01391,
+        "sqrt_v_zero_frac": null
+      },
+      "peak_alloc_mib": 421.41,
+      "peak_reserved_mib": 476.0,
+      "nvml_proc_mib": null,
+      "seconds": 370.09,
+      "tokens_per_sec": 11067.4,
+      "memory": {
+        "n_linear_params": 32112640,
+        "n_total_params": 32439296,
+        "linear_persistent_bytes": 71795000,
+        "persistent_bytes": 75069844,
+        "persistent_mib": 71.592,
+        "bytes_per_linear_param": 2.2357,
+        "total_bytes_per_param": 2.3142
+      },
+      "history": [
+        {
+          "step": 0,
+          "tokens": 0,
+          "elapsed_sec": 0.0,
+          "val_bpc": 8.2451
+        },
+        {
+          "step": 500,
+          "tokens": 2048000,
+          "elapsed_sec": 184.93,
+          "train_loss": 1.824,
+          "val_bpc": 2.7885,
+          "dynamics": {
+            "zero_frac": 0.2793,
+            "flip_rate": 0.00374,
+            "residual_sat_frac": 0.03043,
+            "sqrt_v_zero_frac": null
+          }
+        },
+        {
+          "step": 1000,
+          "tokens": 4096000,
+          "elapsed_sec": 370.08,
+          "train_loss": 1.5815,
+          "val_bpc": 2.3826,
+          "dynamics": {
+            "zero_frac": 0.2732,
+            "flip_rate": 0.00056,
+            "residual_sat_frac": 0.01391,
+            "sqrt_v_zero_frac": null
+          }
+        }
+      ]
+    }
+  ]
+}
