@@ -1,0 +1,568 @@
+{
+  "experiment": "v0_17_timr_crossover_multiseed",
+  "device": "cuda",
+  "gpu_name": "NVIDIA RTX A2000 8GB Laptop GPU",
+  "epochs": 40,
+  "lr_1bit": 0.08,
+  "lr_ternary": 0.05,
+  "lr_sgd": 0.05,
+  "wd_sgd": 0.0005,
+  "seeds": [
+    42,
+    0,
+    1
+  ],
+  "quick": false,
+  "per_seed_runs": {
+    "42": [
+      {
+        "tag": "fp32_adam",
+        "seed": 42,
+        "best_test_acc": 0.8581,
+        "memory": {
+          "n_connections": 2175168,
+          "param_bytes": 8704256,
+          "buffer_bytes": 3608,
+          "opt_state_bytes": 17408552,
+          "persistent_bytes": 26116416,
+          "persistent_mb": 24.907,
+          "bytes_per_conn": 12.0066
+        },
+        "seconds": 0.0,
+        "shape": "64,128,256",
+        "infer_bpw": 32.0,
+        "sparsity": null
+      },
+      {
+        "tag": "fp32_sgd_m",
+        "shape": "64,128,256",
+        "infer_bpw": 32.0,
+        "sparsity": null,
+        "seed": 42,
+        "best_test_acc": 0.8746,
+        "peak_vram_mb": 312.41,
+        "memory": {
+          "n_connections": 2175168,
+          "param_bytes": 8704256,
+          "buffer_bytes": 3608,
+          "opt_state_bytes": 8704256,
+          "persistent_bytes": 17412120,
+          "persistent_mb": 16.605,
+          "bytes_per_conn": 8.005
+        },
+        "seconds": 208.84
+      },
+      {
+        "tag": "bit_1bpw",
+        "seed": 42,
+        "best_test_acc": 0.7998,
+        "memory": {
+          "n_connections": 2175168,
+          "param_bytes": 8704256,
+          "buffer_bytes": 3608,
+          "opt_state_bytes": 17408552,
+          "persistent_bytes": 26116416,
+          "persistent_mb": 24.907,
+          "bytes_per_conn": 12.0066
+        },
+        "seconds": 0.0,
+        "shape": "64,128,256",
+        "infer_bpw": 1.0,
+        "sparsity": null
+      },
+      {
+        "tag": "scalar_ed_1bit_5M",
+        "seed": 42,
+        "best_test_acc": 0.8393,
+        "memory": {
+          "n_connections": 5416488,
+          "persistent_bytes": 6125061,
+          "persistent_mb": 5.841,
+          "bytes_per_conn": 1.1308
+        },
+        "seconds": 0.0,
+        "shape": "104,200,408",
+        "infer_bpw": 1.0,
+        "sparsity": null
+      },
+      {
+        "tag": "ternary_ed_5M",
+        "shape": "104,200,408",
+        "infer_bpw": 1.585,
+        "seed": 42,
+        "best_test_acc": 0.8598,
+        "sparsity": 0.2298,
+        "peak_vram_mb": null,
+        "memory": {
+          "n_connections": 5416488,
+          "persistent_bytes": 6802122,
+          "persistent_mb": 6.487,
+          "bytes_per_conn": 1.2558
+        },
+        "seconds": 0.0
+      },
+      {
+        "tag": "scalar_ed_1bit_11M",
+        "seed": 42,
+        "best_test_acc": 0.8487,
+        "memory": {
+          "n_connections": 10999728,
+          "persistent_bytes": 12419230,
+          "persistent_mb": 11.844,
+          "bytes_per_conn": 1.129
+        },
+        "seconds": 0.0,
+        "shape": "144,288,576",
+        "infer_bpw": 1.0,
+        "sparsity": null
+      },
+      {
+        "tag": "ternary_ed_11M",
+        "shape": "144,288,576",
+        "infer_bpw": 1.585,
+        "seed": 42,
+        "best_test_acc": 0.8685,
+        "sparsity": 0.2298,
+        "peak_vram_mb": null,
+        "memory": {
+          "n_connections": 10999728,
+          "persistent_bytes": 13794196,
+          "persistent_mb": 13.155,
+          "bytes_per_conn": 1.254
+        },
+        "seconds": 0.0
+      }
+    ],
+    "0": [
+      {
+        "tag": "fp32_adam",
+        "seed": 0,
+        "best_test_acc": 0.852,
+        "memory": {
+          "n_connections": 2175168,
+          "param_bytes": 8704256,
+          "buffer_bytes": 3608,
+          "opt_state_bytes": 17408552,
+          "persistent_bytes": 26116416,
+          "persistent_mb": 24.907,
+          "bytes_per_conn": 12.0066
+        },
+        "seconds": 0.0,
+        "shape": "64,128,256",
+        "infer_bpw": 32.0,
+        "sparsity": null
+      },
+      {
+        "tag": "fp32_sgd_m",
+        "shape": "64,128,256",
+        "infer_bpw": 32.0,
+        "sparsity": null,
+        "seed": 0,
+        "best_test_acc": 0.8764,
+        "peak_vram_mb": 312.41,
+        "memory": {
+          "n_connections": 2175168,
+          "param_bytes": 8704256,
+          "buffer_bytes": 3608,
+          "opt_state_bytes": 8704256,
+          "persistent_bytes": 17412120,
+          "persistent_mb": 16.605,
+          "bytes_per_conn": 8.005
+        },
+        "seconds": 234.02
+      },
+      {
+        "tag": "bit_1bpw",
+        "seed": 0,
+        "best_test_acc": 0.7998,
+        "memory": {
+          "n_connections": 2175168,
+          "param_bytes": 8704256,
+          "buffer_bytes": 3608,
+          "opt_state_bytes": 17408552,
+          "persistent_bytes": 26116416,
+          "persistent_mb": 24.907,
+          "bytes_per_conn": 12.0066
+        },
+        "seconds": 0.0,
+        "shape": "64,128,256",
+        "infer_bpw": 1.0,
+        "sparsity": null
+      },
+      {
+        "tag": "scalar_ed_1bit_5M",
+        "seed": 0,
+        "best_test_acc": 0.8365,
+        "memory": {
+          "n_connections": 5416488,
+          "persistent_bytes": 6125061,
+          "persistent_mb": 5.841,
+          "bytes_per_conn": 1.1308
+        },
+        "seconds": 0.0,
+        "shape": "104,200,408",
+        "infer_bpw": 1.0,
+        "sparsity": null
+      },
+      {
+        "tag": "ternary_ed_5M",
+        "shape": "104,200,408",
+        "infer_bpw": 1.585,
+        "seed": 0,
+        "best_test_acc": 0.8598,
+        "sparsity": 0.2296,
+        "peak_vram_mb": 494.44,
+        "memory": {
+          "n_connections": 5416488,
+          "persistent_bytes": 6802122,
+          "persistent_mb": 6.487,
+          "bytes_per_conn": 1.2558
+        },
+        "seconds": 596.01
+      },
+      {
+        "tag": "scalar_ed_1bit_11M",
+        "seed": 0,
+        "best_test_acc": 0.8545,
+        "memory": {
+          "n_connections": 10999728,
+          "persistent_bytes": 12419230,
+          "persistent_mb": 11.844,
+          "bytes_per_conn": 1.129
+        },
+        "seconds": 981.01,
+        "shape": "144,288,576",
+        "infer_bpw": 1.0,
+        "sparsity": null
+      },
+      {
+        "tag": "ternary_ed_11M",
+        "shape": "144,288,576",
+        "infer_bpw": 1.585,
+        "seed": 0,
+        "best_test_acc": 0.872,
+        "sparsity": 0.2299,
+        "peak_vram_mb": 711.45,
+        "memory": {
+          "n_connections": 10999728,
+          "persistent_bytes": 13794196,
+          "persistent_mb": 13.155,
+          "bytes_per_conn": 1.254
+        },
+        "seconds": 945.41
+      }
+    ],
+    "1": [
+      {
+        "tag": "fp32_adam",
+        "seed": 1,
+        "best_test_acc": 0.8534,
+        "memory": {
+          "n_connections": 2175168,
+          "param_bytes": 8704256,
+          "buffer_bytes": 3608,
+          "opt_state_bytes": 17408552,
+          "persistent_bytes": 26116416,
+          "persistent_mb": 24.907,
+          "bytes_per_conn": 12.0066
+        },
+        "seconds": 0.0,
+        "shape": "64,128,256",
+        "infer_bpw": 32.0,
+        "sparsity": null
+      },
+      {
+        "tag": "fp32_sgd_m",
+        "shape": "64,128,256",
+        "infer_bpw": 32.0,
+        "sparsity": null,
+        "seed": 1,
+        "best_test_acc": 0.8681,
+        "peak_vram_mb": 312.41,
+        "memory": {
+          "n_connections": 2175168,
+          "param_bytes": 8704256,
+          "buffer_bytes": 3608,
+          "opt_state_bytes": 8704256,
+          "persistent_bytes": 17412120,
+          "persistent_mb": 16.605,
+          "bytes_per_conn": 8.005
+        },
+        "seconds": 234.32
+      },
+      {
+        "tag": "bit_1bpw",
+        "seed": 1,
+        "best_test_acc": 0.8,
+        "memory": {
+          "n_connections": 2175168,
+          "param_bytes": 8704256,
+          "buffer_bytes": 3608,
+          "opt_state_bytes": 17408552,
+          "persistent_bytes": 26116416,
+          "persistent_mb": 24.907,
+          "bytes_per_conn": 12.0066
+        },
+        "seconds": 0.0,
+        "shape": "64,128,256",
+        "infer_bpw": 1.0,
+        "sparsity": null
+      },
+      {
+        "tag": "scalar_ed_1bit_5M",
+        "seed": 1,
+        "best_test_acc": 0.8394,
+        "memory": {
+          "n_connections": 5416488,
+          "persistent_bytes": 6125061,
+          "persistent_mb": 5.841,
+          "bytes_per_conn": 1.1308
+        },
+        "seconds": 0.0,
+        "shape": "104,200,408",
+        "infer_bpw": 1.0,
+        "sparsity": null
+      },
+      {
+        "tag": "ternary_ed_5M",
+        "shape": "104,200,408",
+        "infer_bpw": 1.585,
+        "seed": 1,
+        "best_test_acc": 0.8555,
+        "sparsity": 0.2296,
+        "peak_vram_mb": 494.44,
+        "memory": {
+          "n_connections": 5416488,
+          "persistent_bytes": 6802122,
+          "persistent_mb": 6.487,
+          "bytes_per_conn": 1.2558
+        },
+        "seconds": 565.87
+      },
+      {
+        "tag": "scalar_ed_1bit_11M",
+        "seed": 1,
+        "best_test_acc": 0.8498,
+        "memory": {
+          "n_connections": 10999728,
+          "persistent_bytes": 12419230,
+          "persistent_mb": 11.844,
+          "bytes_per_conn": 1.129
+        },
+        "seconds": 929.28,
+        "shape": "144,288,576",
+        "infer_bpw": 1.0,
+        "sparsity": null
+      },
+      {
+        "tag": "ternary_ed_11M",
+        "shape": "144,288,576",
+        "infer_bpw": 1.585,
+        "seed": 1,
+        "best_test_acc": 0.8685,
+        "sparsity": 0.2293,
+        "peak_vram_mb": 710.94,
+        "memory": {
+          "n_connections": 10999728,
+          "persistent_bytes": 13794196,
+          "persistent_mb": 13.155,
+          "bytes_per_conn": 1.254
+        },
+        "seconds": 953.5
+      }
+    ]
+  },
+  "aggregated": [
+    {
+      "tag": "fp32_adam",
+      "shape": "64,128,256",
+      "infer_bpw": 32.0,
+      "memory": {
+        "n_connections": 2175168,
+        "param_bytes": 8704256,
+        "buffer_bytes": 3608,
+        "opt_state_bytes": 17408552,
+        "persistent_bytes": 26116416,
+        "persistent_mb": 24.907,
+        "bytes_per_conn": 12.0066
+      },
+      "seeds": [
+        42,
+        0,
+        1
+      ],
+      "accs": [
+        0.8581,
+        0.852,
+        0.8534
+      ],
+      "mean_acc": 0.8545,
+      "std_acc": 0.0026,
+      "mean_sparsity": null,
+      "mean_peak_vram_mb": null,
+      "mean_seconds": null
+    },
+    {
+      "tag": "fp32_sgd_m",
+      "shape": "64,128,256",
+      "infer_bpw": 32.0,
+      "memory": {
+        "n_connections": 2175168,
+        "param_bytes": 8704256,
+        "buffer_bytes": 3608,
+        "opt_state_bytes": 8704256,
+        "persistent_bytes": 17412120,
+        "persistent_mb": 16.605,
+        "bytes_per_conn": 8.005
+      },
+      "seeds": [
+        42,
+        0,
+        1
+      ],
+      "accs": [
+        0.8746,
+        0.8764,
+        0.8681
+      ],
+      "mean_acc": 0.873,
+      "std_acc": 0.0036,
+      "mean_sparsity": null,
+      "mean_peak_vram_mb": 312.41,
+      "mean_seconds": 225.73
+    },
+    {
+      "tag": "bit_1bpw",
+      "shape": "64,128,256",
+      "infer_bpw": 1.0,
+      "memory": {
+        "n_connections": 2175168,
+        "param_bytes": 8704256,
+        "buffer_bytes": 3608,
+        "opt_state_bytes": 17408552,
+        "persistent_bytes": 26116416,
+        "persistent_mb": 24.907,
+        "bytes_per_conn": 12.0066
+      },
+      "seeds": [
+        42,
+        0,
+        1
+      ],
+      "accs": [
+        0.7998,
+        0.7998,
+        0.8
+      ],
+      "mean_acc": 0.7999,
+      "std_acc": 0.0001,
+      "mean_sparsity": null,
+      "mean_peak_vram_mb": null,
+      "mean_seconds": null
+    },
+    {
+      "tag": "scalar_ed_1bit_5M",
+      "shape": "104,200,408",
+      "infer_bpw": 1.0,
+      "memory": {
+        "n_connections": 5416488,
+        "persistent_bytes": 6125061,
+        "persistent_mb": 5.841,
+        "bytes_per_conn": 1.1308
+      },
+      "seeds": [
+        42,
+        0,
+        1
+      ],
+      "accs": [
+        0.8393,
+        0.8365,
+        0.8394
+      ],
+      "mean_acc": 0.8384,
+      "std_acc": 0.0013,
+      "mean_sparsity": null,
+      "mean_peak_vram_mb": null,
+      "mean_seconds": null
+    },
+    {
+      "tag": "ternary_ed_5M",
+      "shape": "104,200,408",
+      "infer_bpw": 1.585,
+      "memory": {
+        "n_connections": 5416488,
+        "persistent_bytes": 6802122,
+        "persistent_mb": 6.487,
+        "bytes_per_conn": 1.2558
+      },
+      "seeds": [
+        42,
+        0,
+        1
+      ],
+      "accs": [
+        0.8598,
+        0.8598,
+        0.8555
+      ],
+      "mean_acc": 0.8584,
+      "std_acc": 0.002,
+      "mean_sparsity": 0.2297,
+      "mean_peak_vram_mb": 494.44,
+      "mean_seconds": 580.94
+    },
+    {
+      "tag": "scalar_ed_1bit_11M",
+      "shape": "144,288,576",
+      "infer_bpw": 1.0,
+      "memory": {
+        "n_connections": 10999728,
+        "persistent_bytes": 12419230,
+        "persistent_mb": 11.844,
+        "bytes_per_conn": 1.129
+      },
+      "seeds": [
+        42,
+        0,
+        1
+      ],
+      "accs": [
+        0.8487,
+        0.8545,
+        0.8498
+      ],
+      "mean_acc": 0.851,
+      "std_acc": 0.0025,
+      "mean_sparsity": null,
+      "mean_peak_vram_mb": null,
+      "mean_seconds": 955.14
+    },
+    {
+      "tag": "ternary_ed_11M",
+      "shape": "144,288,576",
+      "infer_bpw": 1.585,
+      "memory": {
+        "n_connections": 10999728,
+        "persistent_bytes": 13794196,
+        "persistent_mb": 13.155,
+        "bytes_per_conn": 1.254
+      },
+      "seeds": [
+        42,
+        0,
+        1
+      ],
+      "accs": [
+        0.8685,
+        0.872,
+        0.8685
+      ],
+      "mean_acc": 0.8697,
+      "std_acc": 0.0016,
+      "mean_sparsity": 0.2297,
+      "mean_peak_vram_mb": 711.2,
+      "mean_seconds": 949.45
+    }
+  ]
+}
