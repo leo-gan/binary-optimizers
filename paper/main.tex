@@ -1,0 +1,518 @@
+\pdfoutput=1
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+\setlength{\emergencystretch}{1.5em}
+
+\title{Second-Moment Error Diffusion:\\
+Latent-Free 1.60-Bit Ternary Training at 2.24 Bytes per Linear Parameter under Measured Peak PyTorch Memory}
+
+\author{
+  Leonid Ganeline\thanks{Code and raw logs: \url{https://github.com/leo-gan/binary-optimizers}.}
+}
+
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Standard low-bit quantization-aware training stores $32$-bit latent master weights and $32$-bit Adam moments ($12\text{--}16\text{ B/param}$), erasing training-memory savings even when deployment weights occupy $1\text{--}2\text{ bits}$.
+Removing master weights via Error Diffusion replaces float weights with discrete packed weights and an \texttt{int8} stochastically rounded residual buffer ($E_t$), a first-order $\Sigma\Delta$ quantization-error accumulator.
+We show that pairing $5$-trit/byte packed ternary weights ($3^5 = 243 \le 256$, $1.60\text{ bpw} = 0.20\text{ B/param}$) with \emph{only} a blockwise $8$-bit second moment $\sqrt{v_t}$ (\texttt{TernaryRMS8bit}, $2.24\text{ B/linear-param}$; $2.27\text{--}2.41\text{ B/linear-param}$ full-model across widths) avoids double-integration damping with $E_t$ and substantially outperforms both full $8$-bit Adam (\texttt{TernaryAdam8bit}, $3.25\text{ B/linear-param}$) and dense baselines on $2{,}500$-step ($10.24\text{M}$-token) Transformer runs.
+Evaluated on an $8\text{ GiB}$ RTX A2000 with block activation checkpointing and layerwise in-place backward updates, $3$-seed $32.1\text{M}$ \texttt{enwik8} Transformers trained with \texttt{TernaryRMS8bit} achieve \textbf{1.7564 $\pm$ 0.0229 val BPC} (\textbf{1.7432 $\pm$ 0.0287 test BPC}) at \textbf{416.2\,MiB} Peak PyTorch Allocated memory ($472.0\text{ MiB}$ Reserved; $-11\%$ Allocated and $-12\%$ Reserved vs.\ $\text{BF16+8bit Adam}$), beating $2{,}500$-step-tuned $\text{BF16+8bit Adam}$ ($1.8497 \pm 0.0220$ val / $1.8368 \pm 0.0173$ test at $469.6\text{ MiB}$), tuned $\text{BF16+AdamW}$ ($1.8748 \pm 0.0139$ val / $1.8627 \pm 0.0078$ test at $670.5\text{ MiB}$), ternary STE with $8$-bit Adam ($1.9586 \pm 0.0156$), $1$-bit \texttt{ScalarAdam8bit} ($1.8224 \pm 0.0075$), and \texttt{TernaryAdam8bit} ($1.7954 \pm 0.0441$).
+Mechanistic $2\times 2$ controls (\texttt{BF16RMS8bit}, \texttt{TernarySTE+RMS8bit}, \texttt{ScalarRMS8bit}), a $\beta_1$ sweep ($\beta_1 \in \{0.0, 0.5, 0.9, 0.99\}$), and a flip-rate-matched \texttt{TernaryAdam8bit} control ($\text{lr}=0.06 \to 2.0053\text{ BPC}$) verify that the gain requires pairing $\beta_1{=}0$ with the Error-Diffusion accumulator rather than simply scaling step size or dropping $\beta_1$ on dense/STE weights.
+Across five Transformer widths ($14.2\text{M}\text{--}151.8\text{M}$), $59.5\text{M}$ \texttt{w640} \texttt{TernaryRMS8bit} ($1.7049\text{ BPC}$ at $603.1\text{ MiB}$) beats $2{,}500$-step-tuned $84.9\text{M}$ $\text{BF16+AdamW}$ ($1.7714$ at $1661.3\text{ MiB}$) in $2.75\times$ less Peak Allocated memory, and $151.8\text{M}$ \texttt{xl} reaches $1.6825\text{ BPC}$ ($1.6659$ test) at $1099.7\text{ MiB}$.
+On a longer $10{,}000$-step ($2.89\text{ tok/param}$) $14.2\text{M}$ run, an SNR-driven reversal occurs: \texttt{TernaryAdam8bit} ($1.5529$) nearly ties $\text{BF16+AdamW}$ ($1.5512$), while \texttt{TernaryRMS8bit} trails slightly ($1.5624$ linear, improved to $1.5575$ when log-scale $\sqrt{v}$ eliminates $3.44\%$ zero-entry underflow).
+Finally, we report the micro-batch crossover at $B=32$ ($1287.9$ vs.\ $1283.0\text{ MiB}$ Peak Allocated, while retaining $168\text{ MiB}$ lower Peak Reserved) and pure-PyTorch runtime overhead ($\approx 1.84\times$ vs.\ cuBLAS $\text{BF16+AdamW}$, $\approx 1.16\times$ vs.\ $\text{BF16+8bit Adam}$).
+\end{abstract}
+
+% ==============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Ternary and binary neural networks compress inference weights to $1\text{--}2\text{ bits/weight}$ \citep{courbariaux2016binarized,wang2023bitnet,ma2024era}, yet training them via the Straight-Through Estimator (STE) maintains full-precision (FP32) or BF16 latent master weights alongside optimizer moments ($4\text{--}12\text{ B/param}$ persistent state plus global gradients).
+As a result, an $N$-parameter low-bit model trained with STE consumes roughly the same training memory as a standard mixed-precision model.
+In contrast, \emph{latent-free} Error Diffusion (ED) stores only packed discrete weights and an \texttt{int8} stochastically rounded residual buffer $E_t$ ($1.00\text{ B/param}$) \citep{bonin2026error}, cutting linear-layer persistent state to $1.15\text{--}3.25\text{ B/param}$.
+
+This paper investigates one central question:
+\emph{Under what horizons, widths, and batch regimes can a latent-free ternary network trained without full-precision master weights outperform memory-efficient full-precision baselines ($\text{BF16+8bit Adam}$ and $\text{BF16+AdamW}$) at strictly lower measured Peak PyTorch memory?}
+
+Answering that question rigorously requires separating two distinct memory metrics and addressing three common methodological pitfalls:
+\begin{enumerate}
+  \item \textbf{Persistent state ($M_{\mathrm{persist}}$) vs.\ Peak PyTorch memory ($M_{\mathrm{peak}}$):} Live training footprint obeys
+  \begin{equation}
+    M_{\mathrm{peak}} = \max_t \big( M_{\mathrm{weights}}(t) + M_{\mathrm{opt}}(t) + M_{\mathrm{grad}}(t) + M_{\mathrm{act}}(t) + M_{\mathrm{tmp}}(t) \big).
+    \label{eq:mpeak_decomp}
+  \end{equation}
+  Lowering $M_{\mathrm{weights}} + M_{\mathrm{opt}}$ shrinks persistent state, but global gradients ($4\text{ B/param}$ in standard autograd), transient optimizer workspaces, and activations (especially in wide CNNs or large batches) can dominate $M_{\mathrm{peak}}$. We therefore audit exact \texttt{tensor.nbytes} (\texttt{MiB} $= 2^{20}\text{ B}$) for both linear-only and full-model persistent state alongside \texttt{torch.cuda.max\_memory\_allocated()} (\emph{Peak PyTorch Allocated}) and \texttt{torch.cuda.max\_memory\_reserved()} (\emph{Peak PyTorch Reserved}).
+  \item \textbf{True bit-packing density vs.\ theoretical entropy:} Ternary weights $\{-1,0,+1\}$ have alphabet entropy $\log_2 3 \approx 1.585\text{ bits}$, whereas naive $2$-bit packing ($4\text{ trits/byte}$) uses $2.00\text{ bpw}$ ($0.25\text{ B/param}$). In our Transformer stack, we implement exact base-$3$ $5$-trit/byte packing ($3^5 = 243 \le 256$), achieving $1.60\text{ bpw}$ ($0.20\text{ B/param}$, $99.1\%$ of theoretical entropy). Note that even at $2.24\text{ B/linear-param}$, the raw training-to-inference ratio ($2.24 / 0.20 = 11.2$) exceeds $\text{BF16+AdamW}$ ($12 / 2 = 6$); the practical objective is therefore \emph{validation quality per training byte and per Peak PyTorch Allocated byte}, not matching a $6\times$ ratio.
+  \item \textbf{Horizon-matched baselines and mechanistic controls:} We tune $\text{BF16+AdamW}$ and $\text{BF16+8bit Adam}$ directly at the target $2{,}500$-step horizon, align gradient clipping modes (\texttt{global} vs.\ \texttt{per\_layer}), and evaluate matched-memory controls (\texttt{BF16RMS8bit}, \texttt{TernarySTE+RMS8bit}, \texttt{ScalarRMS8bit}, $\beta_1$ sweep, and flip-rate-matched \texttt{TernaryAdam8bit}).
+\end{enumerate}
+
+\paragraph{Contributions.}
+\begin{enumerate}
+  \item \textbf{Second-moment Error Diffusion (\texttt{TernaryRMS8bit}, $2.24\text{ B/linear-param}$):} Because the \texttt{int8} residual $E_t$ acts as a first-order $\Sigma\Delta$ accumulator, adding Adam's first moment $m_t$ (\texttt{TernaryAdam8bit}, $3.25\text{ B/p}$) reduces update RMS by $\sqrt{(1-\beta_1)/(1+\beta_1)} \approx 0.23$ (measured $0.209$ vs.\ $0.909$) and suppresses discrete flips ($6\times$ fewer at $1{,}000$ steps). Retaining \emph{only} blockwise $8$-bit $\sqrt{v_t}$ cuts linear state by $1.02\text{ B/p}$ and improves $3$-seed $2{,}500$-step \texttt{enwik8} BPC on $32.1\text{M}$ models to \textbf{1.7564 $\pm$ 0.0229} vs.\ $1.8497 \pm 0.0220$ for tuned $\text{BF16+8bit Adam}$ ($-0.0932\text{ BPC}$) and $1.8748 \pm 0.0139$ for tuned $\text{BF16+AdamW}$ ($-0.1184\text{ BPC}$, $p = 0.0021$).
+  \item \textbf{Mechanistic proof and horizon-qualified scaling:} Controlled $2\times 2$ ablations show dropping $\beta_1$ hurts ternary STE ($1.9586 \to 2.0041$) and helps BF16 only slightly ($1.8665 \to 1.8343$), while scaling LR on \texttt{TernaryAdam8bit} ($\text{lr}=0.06$) saturates residuals ($2.0053\text{ BPC}$). Across five widths ($14.2\text{M}\text{--}151.8\text{M}$), $59.5\text{M}$ \texttt{w640} beats tuned $84.9\text{M}$ $\text{BF16+AdamW}$ ($1.7049$ vs.\ $1.7714\text{ BPC}$) in $2.75\times$ less Peak Allocated memory ($603.1$ vs.\ $1661.3\text{ MiB}$) and $151.8\text{M}$ \texttt{xl} reaches $1.6825\text{ BPC}$, whereas on a $10{,}000$-step ($2.89\text{ tok/param}$) horizon \texttt{TernaryAdam8bit} ($1.5529$) overtakes \texttt{TernaryRMS8bit} ($1.5575$ with $\log\sqrt{v}$).
+  \item \textbf{Exact memory phase accounting and vision crossover:} We reconcile linear-only ($2.24\text{ B/p}$) vs.\ full-model ($2.29\text{--}2.41\text{ B/p}$) bytes via exact \texttt{tensor.nbytes} auditing, profile Peak PyTorch Allocated memory by phase (explaining why fused BF16 AdamW lowers Reserved by $48\text{ MiB}$ while raising Allocated by $+24.2\text{ MiB}$), and pair these LM results with $3$-seed CIFAR-10 persistent-state crossovers and a negative $0.386\text{ bpw}$ spatial-motif finding.
+\end{enumerate}
+
+% ==============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Low-bit QAT and latent-free discrete optimizers.}
+BinaryConnect \citep{courbariaux2015binaryconnect}, BNNs \citep{courbariaux2016binarized}, XNOR-Net \citep{rastegari2016xnor}, and ReActNet \citep{liu2020reactnet} established low-bit inference via STE, later scaled to Transformers by BitNet \citep{wang2023bitnet} and ternary BitNet b1.58 \citep{ma2024era}. Precision scaling laws \citep{kumar2025precision,liu2025paretoq} show that $1.58\text{--}2\text{-bit}$ weights consistently sit on a strictly better accuracy-size frontier than $1$-bit weights.
+To eliminate STE's latent master weights, Bop \citep{helwegen2019bop} flips binary weights directly using thresholded exponential moving averages of gradients, while Bonin \citep{bonin2026error} adapted Floyd--Steinberg error diffusion \citep{floyd1976adaptive,seide2014onebit} to train binary language models using stochastically rounded residual buffers. Independently, ECO \citep{nikdan2026eco} eliminated master weights at large scale by injecting quantization error into optimizer momentum buffers.
+
+\paragraph{Novelty relative to Bonin (2026) and ECO (2026).}
+Master-weight elimination itself is established by Bonin \citep{bonin2026error} and ECO \citep{nikdan2026eco}. Our work makes three distinct contributions beyond those works:
+(1) extending Error Diffusion to exact $5$-trit/byte packed ternary weights ($1.60\text{ bpw}$),
+(2) demonstrating and mechanistically explaining why second-moment-only RMSprop preconditioning (\texttt{TernaryRMS8bit}) avoids double-integration damping with the ED $\Sigma\Delta$ residual in the undertrained/noisy regime while full $8$-bit Adam overtakes it at higher tokens/param, and
+(3) evaluating a layerwise backward-fused, block-checkpointed implementation with exact component/phase Peak PyTorch memory accounting against horizon-tuned $\text{BF16+8bit Adam}$, ternary STE, and RMSprop controls.
+
+\paragraph{Memory-efficient adaptive optimization.}
+RMSprop \citep{tieleman2012rmsprop} introduced exponential moving averages of squared gradients without a first moment. Blockwise $8$-bit Adam \citep{dettmers2022eightbit}, factored Adafactor \citep{shazeer2018adafactor}, sign-momentum Lion \citep{chen2023symbolic}, low-rank GaLore \citep{zhao2024galore}, and activation checkpointing \citep{chen2016training} reduce optimizer and activation memory without quantizing weights. We implement layerwise-fused $\text{BF16+8bit Adam}$ ($4.03\text{ B/p}$) and $\text{BF16+8bit RMS}$ ($3.02\text{ B/p}$) baselines with IEEE-754 stochastic weight rounding \citep{gupta2015deep} alongside $\text{BF16+AdamW}$ ($12.00\text{ B/p}$).
+
+% ==============================================================================
+\section{Method and Memory Accounting}
+\label{sec:method}
+
+\subsection{Bit-Packed Representations and Exact Accounting}
+All Transformer block linear layers store only packed discrete weights and byte-quantized optimizer/residual buffers (zero FP32 master weights). Non-linear layers---specifically byte-level token embeddings ($V=256$, $1.50\text{ MiB}$ on \texttt{medium}), \texttt{RMSNorm} gains ($0.12\text{ MiB}$), the LM head ($1.50\text{ MiB}$), and learnable per-row FP32 scales $\alpha > 0$ ($\le 0.02\text{ B/param}$)---remain in full precision and are updated by an auxiliary \texttt{AdamW} optimizer ($\text{lr}=10^{-3}$, zero weight decay).
+
+\begin{itemize}
+  \item \textbf{\texttt{ScalarED} ($1.15\text{ B/p}$ linear):} $8$ signs $\{-1,+1\}$ per \texttt{uint8} byte ($0.125\text{ B/p}$) + symmetric \texttt{int8} stochastically rounded residual ($1.00\text{ B/p}$, $e_{\max}=2.0$, the full step between $-1$ and $+1$) + per-row FP32 $\alpha$. (Our earlier CIFAR-10 ConvNet study in Section~\ref{sec:vision} used $4$-trit/byte $2.00\text{ bpw}$ packing, $0.25\text{ B/conn}$.)
+  \item \textbf{\texttt{TernaryED} ($1.22\text{ B/p}$ linear):} Exact base-$3$ packing of $5$ trits $\{-1,0,+1\}$ (encoded as $q_i \in \{0,1,2\}$) per \texttt{uint8} byte via $\sum_{i=0}^{4} 3^i q_i \in [0, 242] \subseteq [0, 255]$ ($0.20\text{ B/p} = 1.60\text{ bpw}$) + \texttt{int8} residual ($1.00\text{ B/p}$, $e_{\max}=1.0$, matching the full unit ternary step, $2\times$ the $0.5$ snapping threshold) + per-row FP32 $\alpha$.
+  \item \textbf{\texttt{ScalarRMS8bit} ($2.16\text{ B/p}$ linear) \& \texttt{TernaryRMS8bit} ($2.24\text{ B/p}$ linear):} Packed $1$-bit or $5$-trit weights + $1.00\text{ B/p}$ \texttt{int8} residual + blockwise $256$-element \texttt{uint8} second-moment root $\sqrt{v_q} \in [0, 255]$ with one FP32 block scale per $256$ entries ($1.0156\text{ B/p}$) + per-row $\alpha$.
+  \item \textbf{\texttt{ScalarAdam8bit} ($3.18\text{ B/p}$ linear) \& \texttt{TernaryAdam8bit} ($3.25\text{ B/p}$ linear):} Adds a symmetric \texttt{int8} first moment $m_q \in [-127, 127]$ with one FP32 block scale per $256$ entries ($+1.0156\text{ B/p}$).
+  \item \textbf{\texttt{BF16RMS8bit} / \texttt{TernarySTE+RMS8bit} ($3.02\text{ B/p}$) \& \texttt{BF16Adam8bit} / \texttt{STE+8bit Adam} ($4.03\text{ B/p}$):} \texttt{bfloat16} latent weights ($2.00\text{ B/p}$) updated via unbiased IEEE-754 stochastic rounding + blockwise $8$-bit $\sqrt{v_q}$ ($1.0156\text{ B/p}$) or $(m_q, \sqrt{v_q})$ ($2.0313\text{ B/p}$), with BitNet b1.58 per-row AbsMean ternary quantization \citep{ma2024era} on the forward/backward pass for STE variants.
+\end{itemize}
+
+For fast GPU unpacking without storing a persistent BF16 matrix, packed layers gather from a cached $(256, 5)$ or $(256, 8)$ \texttt{bfloat16} lookup table (LUT, $<2.5\text{ KiB}$) inside forward and backward passes (codes $243\text{--}255$ map safely to all zeros).
+
+\subsection{Update Rules, Sigma-Delta Framing, and SNR Step-Size Dynamics}
+After per-layer gradient norm clipping ($\|G\|_2 \le 1.0$, configurable vs.\ global clipping; Section~\ref{sec:core_table}), \texttt{TernaryRMS8bit} updates only the blockwise second moment ($\beta_2 = 0.95$, $\varepsilon = 10^{-8}$) and computes the bias-corrected RMSprop \citep{tieleman2012rmsprop} direction:
+\begin{equation}
+  v_t = \beta_2 v_{t-1} + (1 - \beta_2) G_t^2, \qquad
+  D_t = \frac{G_t}{\sqrt{v_t / (1 - \beta_2^t)} + \varepsilon},
+\end{equation}
+feeding $D_t$ into the ternary Error-Diffusion loop:
+\begin{equation}
+  U_t = W_t + E_t - \eta_t D_t, \quad
+  W_{t+1} = \mathrm{round}\!\left(\mathrm{clip}(U_t, -1, 1)\right), \quad
+  E_{t+1} = \mathrm{SR}_{\texttt{int8}}\!\left(U_t - W_{t+1}\right),
+  \label{eq:ed_loop}
+\end{equation}
+where $\mathrm{round}(\cdot)$ uses PyTorch's round-to-even tie-breaking at $\pm 0.5$ and $\mathrm{SR}_{\texttt{int8}}(\cdot)$ clamps $x / (e_{\max}/127)$ to $[-127, 127]$ before unbiased stochastic rounding (equivalent to clipping residuals to $[-1, 1]$ for $e_{\max}=1.0$). All BF16 and STE baselines apply decoupled \texttt{weight\_decay=0.01} to $\ge 2\text{D}$ weights, whereas discrete unit weights $W_t \in \{-1,0,+1\}$ have no weight decay (its role is absorbed by per-row $\alpha$). \texttt{TernaryAdam8bit} replaces $G_t$ in the numerator by bias-corrected $m_t / (1-\beta_1^t)$, whereas \texttt{TernaryED} uses momentum-free per-row RMS normalization $D_t = G_t / \mathrm{RMS}_{\mathrm{row}}(G_t)$ (Algorithm~\ref{alg:ternary_rms}).
+
+\paragraph{First-order $\Sigma\Delta$ accumulator and SNR step-size explanation.}
+Rather than acting as an exponential moving average of gradients, $E_t$ acts as a \textbf{1st-order $\Sigma\Delta$ (integrate-and-fire) quantization-error accumulator} that preserves sub-threshold update drift between discrete transitions with implicit reset upon flipping.
+This distinction explains both our short-horizon wins and our long-horizon reversal. For a noisy gradient $G_t = \mu + \xi_t$ in the noise-dominated regime ($\sigma \gg |\mu|$), Adam's first moment attenuates update RMS to
+\begin{equation}
+  \mathrm{RMS}(D_t) \approx \sqrt{\frac{1-\beta_1}{1+\beta_1}},
+  \label{eq:snr_rms}
+\end{equation}
+which equals $\approx 0.229$ at $\beta_1 = 0.9$ vs.\ $\approx 1.0$ for RMSprop ($\beta_1 = 0$, a $\sim 4.3\times$ larger effective step at matched $\eta_t$).
+Early in training ($1\text{k--}2.5\text{k}$ steps), larger effective RMSprop steps drive rapid ternary exploration ($0.0022$ vs.\ $0.0004$ flip rate); late in training ($10\text{k}$ steps, $\mu \to 0$), unsmoothed $O(1)$ noise continues hammering $E_t$ across the $\pm 0.5$ quantization walls (threshold chattering, $5.5\times$ higher flip rate at step $10\text{k}$), whereas \texttt{TernaryAdam8bit} denoises $\xi_t$.
+
+\paragraph{Relation to $Z_t = W_t + E_t$ fixed-point latents.}
+Whenever $U_t \in [-1, 1]$, Eq.~\eqref{eq:ed_loop} satisfies $W_{t+1} + E_{t+1} = U_t + \zeta_t = W_t + E_t - \eta_t D_t + \zeta_t$ with zero-mean rounding noise $\zeta_t$. Thus the split pair $(W_t, E_t)$ behaves in expectation like a $\sim 9.6$-bit stochastically rounded fixed-point latent weight $Z_t \in [-2, 2]$ quantized to $\{-1,0,+1\}$ via unit-threshold STE---yet crucially keeps the forward/backward weights \emph{physically packed at $1.60\text{ bpw}$} ($0.20\text{ B/p}$) and avoids BitNet AbsMean dynamic rescaling.
+
+\paragraph{Linear vs.\ log-scale $\sqrt{v}$ quantization.}
+Because linear \texttt{uint8} block scaling ($\Delta = \max_b \sqrt{v} / 255$) can zero out small $\sqrt{v}$ entries in blocks containing outliers, we also implement a $6$-decade logarithmic map storing the block maximum $s_b = \max_b \sqrt{v}$ and encoding positive ratios $r = \sqrt{v}/s_b \ge 10^{-6}$ as $q = \mathrm{round}(1 + 254\,(\log_{10}(r) + 6)/6) \in [1, 255]$ ($q=0$ reserved for exact zeros). We evaluate both maps in Sections~\ref{sec:diagnostic} and~\ref{sec:scaling}.
+
+\paragraph{Depth-scaled residual initialization.}
+In Pre-Norm Transformers of $L$ blocks, initializing residual output projections ($W_O$ and SwiGLU $W_{\mathrm{down}}$) with variance $1/d_{\mathrm{in}}$ causes residual-stream variance to grow with depth. We scale initial output projection $\alpha$ (and BF16 baseline weight std $0.02$) by $1/\sqrt{2L}$ across \emph{all} Transformer arms, keeping $\alpha_{\text{init}} = 0.8\sqrt{3/d_{\mathrm{in}}}$ elsewhere.
+
+\begin{algorithm}[t]
+\caption{Fused Layerwise Backward Update for \texttt{TernaryRMS8bit} (and \texttt{TernaryAdam8bit} / \texttt{TernaryED})}
+\label{alg:ternary_rms}
+\begin{algorithmic}[1]
+\REQUIRE Saved $(x, \alpha)$, $5$-trit packed $P$, \texttt{int8} residual $Q_E$, blockwise $8$-bit $(Q_m, s_m, Q_{\sqrt{v}}, s_{\sqrt{v}})$, LR $\eta_t$, step $t$
+\STATE Unpack $W \leftarrow \mathrm{LUT}_{\mathrm{bf16}}[P]$ \COMMENT{transient BF16 weights for this layer only}
+\STATE Compute $\nabla_x \leftarrow (\nabla_y \odot |\alpha|^\top) W$, \quad $G \leftarrow |\alpha| \odot (\nabla_y^\top x)$, \quad $\nabla_\alpha \leftarrow \sum_{\mathrm{col}} ((\nabla_y^\top x) \odot W) \cdot \mathrm{sign}(\alpha)$
+\STATE \textbf{Free} $W$; clip $\|G\|_2 \le 1.0$ (when \texttt{clip\_mode=per\_layer})
+\IF{\texttt{TernaryED}}
+  \STATE $D \leftarrow G / \mathrm{RMS}_{\mathrm{row}}(G)$
+\ELSE
+  \STATE Dequantize $v \leftarrow \mathrm{deq}(Q_{\sqrt{v}}, s_{\sqrt{v}})^2$; \quad $v \leftarrow \beta_2 v + (1-\beta_2)G^2$; \quad write $(Q_{\sqrt{v}}, s_{\sqrt{v}})$
+  \IF{\texttt{TernaryRMS8bit}}
+    \STATE $D \leftarrow G / (\sqrt{v / (1-\beta_2^t)} + \varepsilon)$
+  \ELSE
+    \STATE Dequantize $m \leftarrow \mathrm{deq}(Q_m, s_m)$; \quad $m \leftarrow \beta_1 m + (1-\beta_1)G$; \quad write $(Q_m, s_m)$
+    \STATE $D \leftarrow (m / (1-\beta_1^t)) / (\sqrt{v / (1-\beta_2^t)} + \varepsilon)$
+  \ENDIF
+\ENDIF
+\STATE $U \leftarrow \mathrm{unpack}_{\mathrm{fp32}}(P) + \mathrm{deq}_{\mathrm{fp32}}(Q_E) - \eta_t D$
+\STATE $W_{\mathrm{new}} \leftarrow \mathrm{round}(\mathrm{clip}(U, -1, 1))$, \quad $P \leftarrow \mathrm{pack\_trits5}(W_{\mathrm{new}})$, \quad $Q_E \leftarrow \mathrm{SR}_{\texttt{int8}}(U - W_{\mathrm{new}})$
+\STATE \textbf{Free} $G, D, U$ before returning $(\nabla_x, \nabla_\alpha)$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Layerwise Backward Fusion, Correctness Scope, and Limitations}
+Standard PyTorch autograd retains FP32 weight gradients ($4\text{ B/param}$) across all layers until \texttt{optimizer.step()}. To eliminate this $4\text{ B/param}$ spike, we wrap every Transformer block with \texttt{use\_reentrant=False} activation checkpointing and implement each linear layer via a custom \texttt{torch.autograd.Function} that saves only $(x, \alpha)$ and updates $(P, Q_E, Q_{\sqrt{v}}, Q_m)$ in-place during backward before freeing $G$.
+
+\paragraph{Correctness scope.}
+In an unshared feed-forward Transformer stack without gradient accumulation or weight tying, a layer's packed weights $W_\ell$ are accessed forward once and during layer $\ell$'s backward pass once (before updating $W_\ell$ and returning $\nabla_x$ to layer $\ell-1$). Updating $W_\ell$ in-place after computing $\nabla_x$ and $G_\ell$ is therefore mathematically identical to deferred \texttt{optimizer.step()} under eager backward. Unit tests verify exact buffer and gradient bit-parity between checkpointed fused backward and eager deferred backward across all $15$ custom fused layer families under deterministic rounding. In-place backward updates disallow multi-microbatch gradient accumulation and weight sharing/tying unless \texttt{fused\_update=False} is selected (which we also use to support global norm clipping).
+
+% ==============================================================================
+\section{Vision Experiments: CIFAR-10 Persistent-State Crossover}
+\label{sec:vision}
+
+We evaluate persistent-state scaling on CIFAR-10 \citep{krizhevsky2009learning} using $4$-layer \texttt{SmallBitConvNet} variants ($40$ epochs, batch size $128$, crop/flip augmentation, cosine LR decay, $3$ seeds $\{42,0,1\}$) on an RTX A2000. Here ternary weights use $4$-trit/byte fixed-width $2.00\text{ bpw}$ packing ($0.25\text{ B/conn}$ for a $1.585$-bit alphabet).
+
+\begin{table}[t]
+\centering
+\caption{CIFAR-10 $3$-seed results ($40$ epochs, seeds $\{42,0,1\}$; \texttt{Motif-ED int4} single-seed control in bottom row). Ternary weights use $2.00\text{ bpw}$ ($4$-trit/byte) packing for a $1.585$-bit alphabet. Memory is in $\text{MiB} = 2^{20}\text{ B}$.}
+\label{tab:cifar}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Arm & Shape & Conn. & Pack bpw & Pers.\ MiB & B/conn & Mean $\pm$ std (\%) & $\Delta$ vs Adam \\
+\midrule
+\texttt{fp32\_adam}          & 64,128,256  & 2.18M  & 32.00 & 24.91 & 12.01 & 85.45 $\pm$ 0.26 & --- \\
+\texttt{fp32\_sgd\_m}        & 64,128,256  & 2.18M  & 32.00 & 16.61 &  8.01 & 87.30 $\pm$ 0.36 & +1.85 pp \\
+\texttt{bit\_1bpw} (STE+Adam)& 64,128,256  & 2.18M  &  1.00 & 24.91 & 12.01 & 79.99 $\pm$ 0.01 & $-5.46$ pp \\
+\midrule
+\texttt{Motif-ED} ($K=32$)   & 104,200,408 & 5.42M  & 0.386 &  5.54 &  1.07 & 81.08 $\pm$ 0.14 & $-4.37$ pp \\
+\texttt{ScalarED} 1-bit      & 104,200,408 & 5.42M  &  1.00 &  5.84 &  1.13 & 83.84 $\pm$ 0.13 & $-1.61$ pp \\
+\texttt{TernaryED} 2b-pack   & 104,200,408 & 5.42M  &  2.00 &  6.49 &  1.26 & \textbf{85.84 $\pm$ 0.20} & \textbf{+0.39 pp} \\
+\texttt{ScalarED} 1-bit      & 144,288,576 & 11.00M &  1.00 & 11.84 &  1.13 & 85.10 $\pm$ 0.25 & $-0.35$ pp \\
+\texttt{TernaryED} 2b-pack   & 144,288,576 & 11.00M &  2.00 & 13.15 &  1.25 & \textbf{86.97 $\pm$ 0.16} & \textbf{+1.52 pp} \\
+\midrule
+\texttt{Motif-ED int4} (s=42)& 104,200,408 & 5.42M  & 0.386 &  2.96 &  0.57 & 74.49 (1 seed)   & $-10.96$ pp \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_cifar_timr.pdf}
+  \caption{(a) $3$-seed CIFAR-10 test accuracy vs.\ persistent training state (MiB). \texttt{TernaryED} beats $\text{FP32+Adam}$ at $5.4\text{M}$ and $11\text{M}$ connections and outperforms $1$-bit \texttt{ScalarED}. (b) Exact linear-layer persistent bytes per parameter across CIFAR-10 and $5$-trit Transformer optimizers.}
+  \label{fig:cifar}
+\end{figure}
+
+Table~\ref{tab:cifar} and Figure~\ref{fig:cifar} highlight three findings:
+(1) $11.0\text{M}$ \texttt{TernaryED} ($86.97\% \pm 0.16\%$ at $13.15\text{ MiB}$, $23.0\%$ zero sparsity) beats $\text{FP32+Adam}$ ($85.45\%$ at $24.91\text{ MiB}$) by $+1.52\text{ pp}$ in $1.89\times$ less persistent state and finishes within $-0.33\text{ pp}$ of $\text{FP32+SGD-M}$ ($87.30\%$ at $16.61\text{ MiB}$);
+(2) ternary weights beat $1$-bit \texttt{ScalarED} by $+1.87\text{--}2.00\text{ pp}$ at matched channel widths; and
+(3) two-phase $0.386\text{ bpw}$ spatial motif dictionaries (\texttt{Motif-ED}, inspired by MNIST \citep{lecun1998mnist} patch entropy) match $1$-bit STE accuracy ($79.99\%$) without latent weights ($81.08\%$), yet per-weight \texttt{int8} residuals ($1.00\text{ B/conn}$) limit training-RAM savings to $5\%$ ($1.13 \to 1.07\text{ B/conn}$), while shrinking residuals to \texttt{int4} collapses accuracy to $74.49\%$.
+
+\paragraph{CNN Peak-VRAM caveat.}
+Because widening ConvNet feature maps at batch size $128$ inflates activation and transient gradient tensors, $11\text{M}$ \texttt{TernaryED} uses $711.2\text{ MiB}$ Peak PyTorch Allocated memory and $949.5\text{ s}$ vs.\ $312.4\text{ MiB}$ and $225.7\text{ s}$ for $2.18\text{M}$ $\text{FP32+SGD-M}$. The CIFAR-10 win is therefore strictly a \emph{persistent-state} crossover, motivating checkpointed Transformers next.
+
+% ==============================================================================
+\section{Language Modeling Experiments: \texttt{enwik8} Peak-Memory Scaling}
+\label{sec:lm}
+
+\subsection{Controlled Setup}
+We train Pre-Norm BF16 GPT models \citep{zhang2019root,su2024roformer,shazeer2020glu} with block-level \texttt{use\_reentrant=False} activation checkpointing across \emph{all} arms (including $\text{BF16+AdamW}$) on byte-level \texttt{enwik8} \citep{mahoney2011large} ($90\text{M}/5\text{M}/5\text{M}$ train/val/test, $V=256$, $T=512$, $B=8$, $4{,}096\text{ tokens/step}$).
+Every arm uses \texttt{weight\_decay=0.01} (on $\ge 2\text{D}$ weights in dense/STE arms) and $1/\sqrt{2L}$ depth-scaled output initialization unless ablated.
+We evaluate across five widths: \texttt{small} ($L{=}8, d{=}384, h{=}6$, $14.2\text{M}$ linear params), \texttt{medium} ($L{=}10, d{=}512, h{=}8$, $32.1\text{M}$), \texttt{w640} ($L{=}12, d{=}640, h{=}10$, $59.5\text{M}$), \texttt{large} ($L{=}12, d{=}768, h{=}12$, $84.9\text{M}$), and \texttt{xl} ($L{=}12, d{=}1024, h{=}16$, $151.8\text{M}$).
+Validation and test $\mathrm{BPC} = \mathcal{L}_{\mathrm{CE}}/\ln 2$ are measured on $64$ fixed strided batches ($262{,}144\text{ bytes}$).
+
+\subsection{Controlled 1,000-Step Diagnostics, ECO Fix, and Sensitivity Grid}
+\label{sec:diagnostic}
+
+Every arm in Table~\ref{tab:diagnostic} runs on an identical $1{,}000$-step ($4.10\text{M}$-token, $50$-step warmup, cosine decay to $0.1\times$ peak LR) schedule on \texttt{medium} ($32.1\text{M}$, seed $42$).
+
+\begin{table}[t]
+\centering
+\caption{Controlled $1{,}000$-step diagnostics on \texttt{medium} ($32.1\text{M}$, $4.10\text{M}$ tokens, \texttt{enwik8}, unified cosine schedule, seed $42$). \texttt{TernaryRMS8bit} ($2.24\text{ B/p}$ linear) beats both \texttt{TernaryAdam8bit} and dense BF16 baselines.}
+\label{tab:diagnostic}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Group / Arm (\texttt{medium} 32.1M) & Config & B/p (Lin) & Alloc (MiB) & Step-500 BPC & Step-1000 BPC & Flip / $\sqrt{v}_0$ \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Dense \& Ternary LR Bracketing + Matched log $\sqrt{v}$ Control}} \\
+\texttt{BF16+AdamW} ($4$-LR sweep) & $\text{lr}=4\text{e-}4$, global & 12.00 & 671.1 & 2.4741 & 2.1763 & --- \\
+\texttt{BF16+8bit Adam} ($4$-LR sweep) & $\text{lr}=4\text{e-}4$, lin & 4.03 & 469.6 & 2.4827 & 2.1817 & --- / 0.0000 \\
+\texttt{BF16+8bit Adam} (matched log $\sqrt{v}$) & $\text{lr}=4\text{e-}4$, log & 4.03 & 473.3 & 2.4726 & 2.1715 & --- / 0.0000 \\
+\texttt{TernarySTE+8bit Adam} ($3$-LR sweep) & $\text{lr}=8\text{e-}4$, lin & 4.03 & 469.6 & 2.5749 & 2.2485 & --- / 0.0000 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Clean $2\times 2$ Depth-Init Ablation (\texttt{TernaryED}, step-$0$ final-block var: $15.157 \to 0.752$)}} \\
+\texttt{TernaryED} (no depth init) & $\text{lr}=0.02$ & 1.22 & 382.1 & 2.5848 & 2.2166 & 0.0011 / --- \\
+\texttt{TernaryED} (+depth init)   & $\text{lr}=0.02$ & 1.22 & 382.3 & 2.6015 & 2.2135 & 0.0011 / --- \\
+\texttt{TernaryED} (no depth init) & $\text{lr}=0.03$ & 1.22 & 382.1 & 2.7132 & 2.3036 & 0.0018 / --- \\
+\texttt{TernaryED} (+depth init)   & $\text{lr}=0.03$ & 1.22 & 382.1 & 2.6877 & 2.2703 & 0.0017 / --- \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Fixed ECO / Lion-ED \& Moment Isolation (+depth init)}} \\
+\texttt{TernaryECO} (unscaled LR) & $\text{lr}=0.02$ & 1.24 & 388.1 & 3.1386 & 2.8927 & 0.0000 / --- \\
+\texttt{TernaryECO} (LR-scaled fix) & $\text{lr}=0.20$ & 1.24 & 388.1 & 2.7019 & 2.5570 & $0.0025^{\dagger}$ / --- \\
+\texttt{TernaryLionED} ($3$-LR sweep) & $\text{lr}=0.006$ & 2.24 & 421.4 & 2.5636 & 2.1934 & 0.0004 / --- \\
+\texttt{TernaryMom8bit} ($m$ only) & $\text{lr}=0.03$ & 2.24 & 421.4 & 3.7562 & 3.0985 & 0.0007 / --- \\
+\texttt{TernaryAdam8bit} ($m+\sqrt{v}$, $3$-LR) & $\text{lr}=0.03$, lin & 3.25 & 450.0 & 2.5380 & 2.1916 & 0.0004 / 0.0002 \\
+\texttt{TernaryAdam8bit} (log $\sqrt{v}$) & $\text{lr}=0.03$, log & 3.25 & 450.1 & 2.5381 & 2.1915 & 0.0003 / 0.0000 \\
+\texttt{TernaryAdamFP32} (FP32 $m,v$ ref) & $\text{lr}=0.03$ & 9.22 & 639.2 & 2.5270 & 2.1807 & 0.0004 / --- \\
+\textbf{\texttt{TernaryRMS8bit}} ($\sqrt{v}$ only, $3{\times}3$ grid) & $\text{lr}=0.03$, $\beta_2=0.95$ & \textbf{2.24} & \textbf{415.7} & \textbf{2.4565} & \textbf{2.1180} & 0.0022 / 0.0002 \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{2pt}
+{\scriptsize $^{\dagger}$Peak per-step flip rate across $1{,}000$ steps ($649$ nonzero-flip steps; decays to $0.0000$ by step $1{,}000$ under cosine decay).}
+\end{table}
+
+Four clean conclusions emerge from Table~\ref{tab:diagnostic} and Figure~\ref{fig:ablation}a:
+\begin{enumerate}
+  \item \textbf{Dropping Adam's first moment wins at $1{,}000$ steps:} Comparing \texttt{TernaryED} ($2.2135$), \texttt{TernaryMom8bit} ($3.0985$), \texttt{TernaryAdam8bit} ($2.1916$), and \texttt{TernaryRMS8bit} (\textbf{2.1180}) isolates second-moment preconditioning as the active ingredient, beating \texttt{TernaryAdamFP32} ($2.1807$) and $\text{BF16+AdamW}$ ($2.1763$) in $2.24\text{ B/p}$ linear state. Across a $3\times 3$ sensitivity grid ($\beta_2 \in \{0.90, 0.95, 0.99\} \times \text{lr} \in \{0.015, 0.03, 0.045\}$), $\text{lr}=0.03$ is uniformly optimal ($2.1215 / \mathbf{2.1180} / 2.1343\text{ BPC}$), and $\beta_2=0.99$ eliminates $\sqrt{v}_q{=}0$ entries ($0.0000$).
+  \item \textbf{Quantization tax and matched $\log\sqrt{v}$ control:} $8$-bit moment quantization adds $+0.0109\text{ BPC}$ (\texttt{TernaryAdam8bit} $2.1916$ vs.\ \texttt{TernaryAdamFP32} $2.1807$). At matched $\text{lr}=4\text{e-}4$, $\log\sqrt{v}$ improves \texttt{BF16+8bit Adam} by $-0.0102\text{ BPC}$ ($2.1715$ vs.\ $2.1817$).
+  \item \textbf{Fixed \texttt{TernaryECO} diagnosis:} Replacing the naive $[-5, 5]$ momentum clamp with an LR-scaled bound ($m_{\max}=2/\eta$) and sweeping $\text{lr} \in \{0.005, 0.01, 0.02, 0.1, 0.2, 0.4\}$ reveals why single-buffer EMA ECO ($\beta=0.9$) stalled at $\text{lr} \le 0.02$: under EMA momentum $m'_t = \beta m_{t-1} + (1-\beta)\hat{g}_t$, error injection cancels $\beta$ so effective drift scales as $\eta(1-\beta) = 0.1\eta$. Scaling LR $10\times$ to $\text{lr}=0.20$ restores active ternary flips ($649$ nonzero-flip steps, peak $0.0025$) and improves BPC from $2.8927$ to $2.5570$ ($\text{lr}=0.40$ overshoots to $2.9021$), yet sharing one $8$-bit buffer between momentum and error feedback still trails \texttt{TernaryRMS8bit} by $+0.4390\text{ BPC}$.
+  \item \textbf{Depth init:} Measuring step-$0$ activation variance directly confirms $1/\sqrt{2L}$ cuts final-block residual variance $20\times$ ($15.1571 \to 0.7521$), improving \texttt{TernaryED} by $-0.0333\text{ BPC}$ at $\text{lr}=0.03$.
+\end{enumerate}
+
+\subsection{Horizon-Tuned Dense Baselines, 3-Seed Core Table, and Mechanistic Controls}
+\label{sec:core_table}
+
+To eliminate the $1{,}000\to 2{,}500$-step LR transfer confound, we sweep $\text{lr} \in \{4\text{e-}4, 6\text{e-}4, 8\text{e-}4, 1.2\text{e-}3\}$ directly at \textbf{2,500 steps} ($10.24\text{M}$ tokens, $125$-step warmup, seed $42$) on \texttt{medium} ($32.1\text{M}$). $\text{BF16+AdamW}$ (\texttt{global} clip) peaks cleanly at $\text{lr}=8\text{e-}4$ ($1.9094 \to \mathbf{1.8596} \to 1.9099$ at $1.2\text{e-}3$), whereas $\text{BF16+8bit Adam}$ (\texttt{per\_layer} clip) peaks at $\text{lr}=4\text{e-}4$ ($\mathbf{1.8665} \to 1.9043 \to 1.9212 \to 1.9917$).
+Checking clipping symmetry explains this $2\times$ LR shift: at matched \texttt{global} clipping ($\text{lr}=4\text{e-}4$, seed $42$), $\text{BF16+AdamW}$ ($1.9094$) and $\text{BF16+8bit Adam}$ ($1.9102$) behave identically; at matched \texttt{per\_layer} clipping ($\text{lr}=8\text{e-}4$), both score exactly $1.9212$. On seed $0$ at $\text{lr}=4\text{e-}4$, \texttt{per\_layer} $\text{BF16+8bit Adam}$ achieves $1.8577$ vs.\ $1.8983$ for \texttt{global} clip. Checking warmup $\in \{50, 125, 150\}$ yields $1.8275 / 1.8596 / 1.9031$ for $\text{BF16+AdamW}$ ($8\text{e-}4$) and $1.9104 / 1.8665 / 1.8531$ for $\text{BF16+8bit Adam}$ ($4\text{e-}4$).
+
+\begin{table}[t]
+\centering
+\caption{Three-seed \texttt{medium} ($32.1\text{M}$, $2{,}500$ steps = $10.24\text{M}$ tokens, seeds $\{42,0,1\}$) comparison against $2{,}500$-step-tuned dense baselines (top block: horizon-tuned dense baselines; bottom block: matched-schedule controls).}
+\label{tab:block_c}
+\footnotesize
+\setlength{\tabcolsep}{3.0pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Mode (LR, Clip) & Pers (MiB) & B/p (Lin) & Alloc / Resv & Val BPC (mean$\pm$std) & Test BPC (mean$\pm$std) & Paired $\Delta$ vs.\ Tuned BF16+8b & Time (s) \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Horizon-Tuned 3-Seed Core Comparison (2,500-step LR sweeps)}} \\
+\texttt{bf16\_adamw} ($8\text{e-}4$, global)       & 370.6 & 12.00 & 670.5 / 824.0 & 1.8748 $\pm$ 0.0139 & 1.8627 $\pm$ 0.0078 & $+0.0251$ ($p=0.3364$) & 531.8 \\
+\texttt{bf16\_adam8bit} ($4\text{e-}4$, per-layer) & 126.6 &  4.03 & 469.6 / 536.0 & 1.8497 $\pm$ 0.0220 & 1.8368 $\pm$ 0.0173 & --- & 844.4 \\
+\textbf{\texttt{ternary\_rms8bit}} ($0.03$, per-layer) & \textbf{71.6} & \textbf{2.24} & \textbf{416.2 / 472.0} & \textbf{1.7564 $\pm$ 0.0229} & \textbf{1.7432 $\pm$ 0.0287} & $\mathbf{-0.0932}$ ($p=0.0673$)$^{\dagger}$ & 977.6 \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Matched-Memory \& Ternary Controls (3 seeds; paired vs.\ matched-schedule \texttt{bf16\_adam8bit} $1.8558 \pm 0.0349$)}} \\
+\texttt{ternary\_ste\_adam8bit} ($8\text{e-}4$) & 126.6 & 4.03 & 469.6 / 536.0 & 1.9586 $\pm$ 0.0156 & 1.9398 $\pm$ 0.0121 & $+0.1028 \pm 0.0504$ & 906.0 \\
+\texttt{scalar\_adam8bit} ($0.03$)            & 100.4 & 3.18 & 447.7 / 502.0 & 1.8224 $\pm$ 0.0075 & 1.8092 $\pm$ 0.0070 & $-0.0333 \pm 0.0338$ & 1078.2 \\
+\texttt{ternary\_adam8bit} ($0.03$)           & 102.7 & 3.25 & 450.0 / 504.0 & 1.7954 $\pm$ 0.0441 & 1.7818 $\pm$ 0.0448 & $-0.0604 \pm 0.0355$ & 992.4 \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{2pt}
+{\scriptsize $^{\dagger}$Paired $95\%$ bootstrap CI ($10{,}000$ resamples) vs.\ tuned \texttt{bf16\_adam8bit}: $[-0.1336, -0.0461]$; vs.\ tuned \texttt{bf16\_adamw}: $-0.1184\text{ BPC}$ ($p=0.0021$, CI $[-0.1267, -0.1081]$).}
+\end{table}
+
+Table~\ref{tab:block_c} and Figure~\ref{fig:mechanistic}b confirm that \texttt{TernaryRMS8bit} maintains its lead even against $2{,}500$-step-tuned dense baselines: $-0.0932\text{ BPC}$ vs.\ tuned $\text{BF16+8bit Adam}$ (winning all three seeds: $1.7329$ vs.\ $1.8665$, $1.7577$ vs.\ $1.8577$, $1.7787$ vs.\ $1.8248$; $95\%$ bootstrap CI $[-0.1336, -0.0461]$) and $-0.1184\text{ BPC}$ vs.\ tuned $\text{BF16+AdamW}$ ($p=0.0021$, CI $[-0.1267, -0.1081]$), while cutting Peak PyTorch Allocated memory by $53.4\text{ MiB}$ ($-11.4\%$) and Peak Reserved by $64.0\text{ MiB}$ ($-11.9\%$) vs.\ $\text{BF16+8bit Adam}$ (mean sparsity $30.4\%$).
+
+\begin{table}[t]
+\centering
+\caption{Mechanistic controls on \texttt{medium} ($32.1\text{M}$, $2{,}500$ steps, seed $42$). Top: $2\times 2$ matrix isolating Error Diffusion vs.\ dropping $\beta_1$ (each dense/STE RMS control LR-bracketed at $1{,}000$ steps across $\{2\text{e-}4, 4\text{e-}4, 8\text{e-}4\}$). Bottom: $\beta_1$ sweep on \texttt{TernaryAdam8bit} and flip-rate-matched control.}
+\label{tab:mechanistic}
+\footnotesize
+\setlength{\tabcolsep}{4.0pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Arm / Control & $\beta_1$ & LR & Pers (MiB) & Alloc (MiB) & Val BPC & Test BPC & Flip / Update RMS \\
+\midrule
+\texttt{bf16\_rms8bit} (dense RMS)      & 0.0 & 4e-4 &  95.5 & 427.8 & 1.8343 & 1.8249 & --- / 0.9199 \\
+\texttt{ternary\_ste\_rms8bit} (STE RMS)& 0.0 & 8e-4 &  95.5 & 427.8 & 2.0041 & 1.9802 & 0.00205 / 0.9440 \\
+\texttt{scalar\_rms8bit} (1-bit ED RMS) & 0.0 & 0.03 &  69.3 & 413.8 & 1.8138 & 1.8040 & 0.00056 / 0.9420 \\
+\textbf{\texttt{ternary\_rms8bit}} (1.60b ED RMS) & 0.0 & 0.03 & \textbf{71.6} & \textbf{416.2} & \textbf{1.7329} & \textbf{1.7150} & 0.00168 / 0.9998$^{\dagger}$ \\
+\midrule
+\texttt{ternary\_adam8bit} ($\beta_1=0$)    & 0.00 & 0.03 & 102.7 & 449.5 & 1.7484 & 1.7371 & 0.00169 / 0.9095 \\
+\texttt{ternary\_adam8bit} ($\beta_1=0.5$)  & 0.50 & 0.03 & 102.7 & 449.5 & \textbf{1.7342} & \textbf{1.7156} & 0.00083 / 0.5260 \\
+\texttt{ternary\_adam8bit} ($\beta_1=0.9$)  & 0.90 & 0.03 & 102.7 & 449.5 & 1.7520 & 1.7383 & 0.00032 / 0.2092 \\
+\texttt{ternary\_adam8bit} ($\beta_1=0.99$) & 0.99 & 0.03 & 102.7 & 449.5 & 2.3046 & 2.2747 & 0.00005 / 0.0762 \\
+\texttt{ternary\_adam8bit} (flip-matched)   & 0.90 & 0.06 & 102.7 & 449.5 & 2.0053 & 1.9819 & 0.00042 / 0.1883 \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{2pt}
+{\scriptsize $^{\dagger}$Step-$10{,}000$ \texttt{small} \texttt{TernaryRMS8bit} update RMS ($0.9998$); step-$2{,}500$ \texttt{TernaryAdam8bit} ($\beta_1=0$) measures $0.9095$.}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_mechanistic_traces.pdf}
+  \caption{(a) $\beta_1 \in \{0.0, 0.5, 0.9, 0.99\}$ sweep on \texttt{TernaryAdam8bit} ($\text{lr}=0.03$) confirming the theoretical $\sqrt{(1-\beta_1)/(1+\beta_1)}$ update-RMS law (Eq.~\ref{eq:snr_rms}) and the failure of flip-rate-matched LR scaling ($\text{lr}=0.06 \to 2.0053\text{ BPC}$). (b) Per-step training loss stability ($50$-step moving average and raw trace) on \texttt{medium} seed $42$.}
+  \label{fig:mechanistic}
+\end{figure}
+
+Table~\ref{tab:mechanistic} and Figure~\ref{fig:mechanistic}a establish the causal mechanism:
+(1) Dropping $\beta_1$ on \texttt{TernarySTE} \emph{hurts} ($1.9624 \to 2.0041$ on seed $42$) because STE relies on momentum smoothing; dropping $\beta_1$ on BF16 (\texttt{BF16RMS8bit}, $1.8343$) improves over $\text{BF16+8bit Adam}$ ($1.8665$) by $-0.0322\text{ BPC}$, yet still trails \texttt{TernaryRMS8bit} ($1.7329$) by $+0.1014\text{ BPC}$. Meanwhile $1$-bit \texttt{ScalarRMS8bit} ($1.8138$) matches \texttt{ScalarAdam8bit} ($1.8139$) in $31.1\text{ MiB}$ less state.
+(2) Increasing $\beta_1$ on \texttt{TernaryAdam8bit} shrinks update RMS precisely as $\sqrt{(1-\beta_1)/(1+\beta_1)}$ ($0.9095 \to 0.5260 \to 0.2092 \to 0.0762$), with $\beta_1=0.5$ slightly edging out $\beta_1=0$ on seed $42$ ($1.7342$ vs.\ $1.7484$) and $\beta_1=0.99$ collapsing to $2.3046$ ($39.3\%$ peak residual saturation at step $500$).
+(3) Cranking $\text{lr}$ to $0.06$ on \texttt{TernaryAdam8bit} ($\beta_1=0.9$) to match \texttt{TernaryRMS8bit}'s early flip rate ($0.0050$ at step $500$, $0.0031$ at step $1{,}000$) saturates the \texttt{int8} residual ($3.36\%$ at step $1{,}000$) and degrades validation BPC to $2.0053$---proving that \texttt{TernaryRMS8bit}'s gain cannot be replicated simply by increasing LR under $\beta_1=0.9$.
+
+\subsection{Five-Width Peak-Memory Scaling and 10,000-Step Token Horizon}
+\label{sec:scaling}
+
+\begin{table}[t]
+\centering
+\caption{Five-width \texttt{enwik8} Peak-memory Pareto scaling ($2{,}500$ steps = $10.24\text{M}$ tokens; \texttt{medium} rows show $3$-seed mean $\pm$ std from Table~\ref{tab:block_c}; other widths seed $42$).}
+\label{tab:widths}
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+Size & Mode (LR) & Lin.\ P & Pers (MiB) & Alloc (MiB) & Resv (MiB) & Val BPC & Test BPC & Time (s) \\
+\midrule
+\texttt{small}  & \texttt{ternary\_rms8bit} ($0.03$)  & 14.2M &  32.6 & \textbf{286.5} & 314.0 & \textbf{1.9343} & 1.9154 & 515.9 \\
+\texttt{small}  & \texttt{bf16\_adam8bit} ($1\text{e-}3$)  & 14.2M &  56.7 & 303.1 & 318.0 & 1.9581 & 1.9384 & 454.7 \\
+\texttt{small}  & \texttt{bf16\_adamw} ($1\text{e-}3$)     & 14.2M & 164.3 & 349.3 & 424.0 & 1.9447 & 1.9228 & 292.0 \\
+\midrule
+\texttt{medium} & \texttt{ternary\_rms8bit} ($0.03$, 3s) & 32.1M & 71.6 & \textbf{416.2} & 472.0 & \textbf{1.7564} & 1.7432 & 977.6 \\
+\texttt{medium} & \texttt{bf16\_adam8bit} ($4\text{e-}4$, 3s) & 32.1M & 126.6 & 469.6 & 536.0 & 1.8497 & 1.8368 & 844.4 \\
+\texttt{medium} & \texttt{bf16\_adamw} ($8\text{e-}4$, 3s)    & 32.1M & 370.6 & 670.5 & 824.0 & 1.8748 & 1.8627 & 531.8 \\
+\midrule
+\texttt{w640}   & \texttt{ternary\_rms8bit} ($0.03$)  & 59.5M & 130.5 & \textbf{603.1} & 670.0 & \textbf{1.7049} & 1.6808 & 1497.2 \\
+\texttt{w640}   & \texttt{bf16\_adam8bit} ($6\text{e-}4$)  & 59.5M & 232.6 & 686.7 & 750.0 & 1.8047 & 1.7982 & 1322.4 \\
+\midrule
+\texttt{large}  & \texttt{ternary\_rms8bit} ($0.03$)  & 84.9M & 185.3 & \textbf{754.8} & 828.0 & \textbf{1.7030} & 1.6928 & 1943.4 \\
+\texttt{large}  & \texttt{bf16\_adam8bit} ($4\text{e-}4$)$^{\dagger}$ & 84.9M & 331.3 & 882.5 & 958.0 & 1.7449 & 1.7309 & 1850.0 \\
+\texttt{large}  & \texttt{bf16\_adamw} ($4\text{e-}4$)$^{\dagger}$    & 84.9M & 976.7 & 1661.3& 1826.0& 1.7714 & 1.7651 & 1102.0 \\
+\midrule
+\texttt{xl}     & \texttt{ternary\_rms8bit} ($0.03$)  & 151.8M & 328.5 & \textbf{1099.7} & 1216.0 & \textbf{1.6825} & \textbf{1.6659} & 3088.3 \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{2pt}
+{\scriptsize $^{\dagger}$Tuned from $2{,}500$-step \texttt{large} LR sweep ($\text{lr} \in \{4\text{e-}4, 6\text{e-}4, 8\text{e-}4, 1\text{e-}3\}$): \texttt{bf16\_adamw} gives $1.7714 / 1.7793 / 1.9497 / 1.9902$; \texttt{bf16\_adam8bit} gives $1.7449 / 1.7579 / 1.9526 / 2.0037$.}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_lm_peak_vram_pareto.pdf}
+  \caption{Five-width \texttt{enwik8} validation BPC ($2{,}500$ steps; \texttt{medium} shows $3$-seed mean $\pm$ std) vs.\ (a) full-model persistent state and (b) Peak PyTorch Allocated memory (MiB). \texttt{TernaryRMS8bit} dominates at every width; \texttt{w640} ($59.5\text{M}$) beats tuned \texttt{large} ($84.9\text{M}$) $\text{BF16+AdamW}$ in $2.75\times$ less Peak Allocated memory.}
+  \label{fig:lm_pareto}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_lm_diagnostic_ablation.pdf}
+  \caption{(a) Unified $1{,}000$-step \texttt{medium} moment-isolation and fixed-ECO ablation (seed $42$). (b) $10{,}000$-step ($40.96\text{M}$ tokens $\approx 2.89\text{ tok/param}$) validation curves on \texttt{small} ($14.2\text{M}$), showing that $\log\sqrt{v}$ eliminates $\sqrt{v}_q{=}0$ underflow and closes $44\%$ of the \texttt{TernaryRMS8bit} gap.}
+  \label{fig:ablation}
+\end{figure}
+
+\paragraph{Iso-Peak-Memory crossover across five widths.}
+Table~\ref{tab:widths} and Figure~\ref{fig:lm_pareto} show that \texttt{TernaryRMS8bit} dominates both baselines across all five widths ($14.2\text{M}$ to $151.8\text{M}$). Under a $\approx 670\text{ MiB}$ Peak Allocated budget (\texttt{medium} $\text{BF16+AdamW}$ at $670.5\text{ MiB}$), \texttt{w640} \texttt{TernaryRMS8bit} ($59.5\text{M}$, $603.1\text{ MiB}$) reaches \textbf{1.7049 val BPC} ($1.6808$ test), beating tuned \texttt{large} $\text{BF16+AdamW}$ ($1.7714$ at $1661.3\text{ MiB}$) by $-0.0665\text{ BPC}$ in $2.75\times$ less Peak Allocated memory ($7.48\times$ less persistent RAM). Pushing ternary capacity further to \texttt{xl} ($151.8\text{M}$) continues to pay off, reaching \textbf{1.6825 val BPC} ($1.6659$ test) at $1099.7\text{ MiB}$ Peak Allocated ($1.51\times$ less than \texttt{large} $\text{BF16+AdamW}$).
+
+\paragraph{Longer $10{,}000$-step token horizon ($2.89\text{ tok/param}$) and $\log\sqrt{v}$ diagnostic.}
+Because $2{,}500$-step runs on $32\text{M}\text{--}152\text{M}$ models are undertrained ($0.07\text{--}0.32\text{ tok/param}$) and precision penalties can widen with tokens/param \citep{kumar2025precision}, Figure~\ref{fig:ablation}b trains \texttt{small} ($14.2\text{M}$) for $10{,}000$ steps ($40.96\text{M}$ tokens $\approx 2.89\text{ tok/param}$, $250$-step warmup, seed $42$). At step $10{,}000$, \texttt{TernaryAdam8bit} reaches \textbf{1.5529 val BPC} ($1.5381$ test, $46.3\text{ MiB}$ pers, $297.2\text{ MiB}$ alloc, flip rate $0.00029$), nearly tying $\text{BF16+AdamW}$ ($1.5512$ val / $1.5375$ test, $164.3\text{ MiB}$ pers, $349.3\text{ MiB}$ alloc), while linear \texttt{TernaryRMS8bit} trails at \textbf{1.5624 val BPC} ($1.5493$ test, $32.6\text{ MiB}$ pers, $282.0\text{ MiB}$ alloc) and exhibits $3.44\%$ zeroed $\sqrt{v}_q=0$ entries alongside a $5.5\times$ higher late flip rate ($0.00161$). Switching \texttt{TernaryRMS8bit} to $6$-decade $\log\sqrt{v}$ quantization eliminates $100\%$ of underflow ($\sqrt{v}_q{=}0$: $3.44\% \to 0.00\%$) and recovers $44\%$ of the gap to \texttt{TernaryAdam8bit} ($1.5624 \to \mathbf{1.5575}$ val / $\mathbf{1.5438}$ test), while the remaining $+0.0046\text{ BPC}$ gap confirms late-horizon threshold chattering when $\beta_1=0$.
+
+% ==============================================================================
+\section{Systems Analysis: Memory Accounting, Phase Breakdown, and Limitations}
+\label{sec:discussion}
+
+\begin{table}[t]
+\centering
+\caption{Exact \texttt{tensor.nbytes} persistent-state reconciliation on \texttt{medium} ($32.11\text{M}$ linear / $32.44\text{M}$ total ternary params; $3.12\text{ MiB}$ shared non-linear state across embeddings, LM head, and RMSNorms) and full-model convergence across widths.}
+\label{tab:audit}
+\footnotesize
+\setlength{\tabcolsep}{4.0pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+Size & Mode & Lin.\ Wt & Resid.\ $E_t$ & $m_t$ & $\sqrt{v_t}$ & $\alpha$ & Non-Lin & Total MiB (B/p Lin / Full) \\
+\midrule
+\texttt{medium} & \texttt{bf16\_adamw}        & 61.25 &  0.00 & 122.50 & 183.75$^{\dagger}$ & 0.00 & 3.12 & 370.62 (12.00 / 12.10) \\
+\texttt{medium} & \texttt{bf16\_adam8bit}     & 61.25 &  0.00 &  31.10 &  31.10 & 0.00 & 3.12 & 126.58 (4.03 / 4.13) \\
+\texttt{medium} & \texttt{bf16\_rms8bit}      & 61.25 &  0.00 &   0.00 &  31.10 & 0.00 & 3.12 &  95.48 (3.02 / 3.12) \\
+\texttt{medium} & \texttt{ternary\_adam8bit}  &  6.13 & 30.63 &  31.10 &  31.10 & 0.62 & 3.12 & 102.70 (3.25 / 3.35) \\
+\texttt{medium} & \texttt{ternary\_rms8bit}   &  6.13 & 30.63 &   0.00 &  31.10 & 0.62 & 3.12 &  71.59 (2.24 / 2.34) \\
+\texttt{medium} & \texttt{scalar\_rms8bit}    &  3.83 & 30.63 &   0.00 &  31.10 & 0.62 & 3.12 &  69.30 (2.16 / 2.26) \\
+\texttt{medium} & \texttt{ternary\_ed\_158bit} &  6.13 & 30.63 &   0.00 &   0.00 & 0.62 & 3.12 &  40.49 (1.22 / 1.32) \\
+\midrule
+\texttt{small / w640 / large} & \texttt{ternary\_rms8bit} & \multicolumn{5}{r}{non-linear overhead $2.33 / 3.93 / 4.72\text{ MiB}$} & & \multicolumn{1}{r}{$32.60 / 130.52 / 185.28\text{ MiB}$ ($2.41 / 2.30 / 2.29$)} \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{2pt}
+{\scriptsize $^{\dagger}$For \texttt{bf16\_adamw}, \texttt{AdamW} holds FP32 master weights ($122.50\text{ MiB}$) and $m,v$ ($122.50 + 122.50\text{ MiB}$), grouped here into BF16 param ($61.25$) + FP32 $m$ ($122.50$) + FP32 $v$+master ($183.75$) = $367.50\text{ MiB}$ linear ($12.00\text{ B/p}$).}
+\end{table}
+
+\paragraph{Linear-only vs.\ full-model memory reconciliation.}
+Table~\ref{tab:audit} reconciles our nominal $2.24\text{ B/linear-param}$ figure ($0.200 + 1.000 + 1.016 + 0.020\text{ B/p}$) against full-model persistent state via exact \texttt{tensor.nbytes} accounting (zero unaccounted bytes). Fixed $3.12\text{ MiB}$ non-linear state (\texttt{tok\_emb}, \texttt{lm\_head}, and \texttt{RMSNorm} with AdamW buffers) adds $+0.10\text{ B/p}$ on \texttt{medium} ($71.59\text{ MiB} / 32.11\text{M} = 2.3377\text{ B/linear-param}$, or $2.3142\text{ B/total-param}$), decreasing monotonically with width: $2.41\text{ B/p}$ (\texttt{small}), $2.34$ (\texttt{medium}), $2.30$ (\texttt{w640}), and $2.29$ (\texttt{large}).
+
+\begin{table}[t]
+\centering
+\caption{Systems probes on RTX A2000: (top) Peak PyTorch Allocated phase breakdown on \texttt{medium} ($32.1\text{M}$, $B=8, T=512$); (middle) $8$-width Peak Allocated ceiling grid ($6.4\text{M}\text{--}237.9\text{M}$); (bottom) forward-only inference ($T=512$).}
+\label{tab:systems}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+\multicolumn{9}{@{}l}{\emph{Training Peak PyTorch Allocated Phase Breakdown (\texttt{medium} 32.1M, $B=8, T=512$, MiB)}} \\
+Mode (Ckpt) & Pre-Fwd & Ckpt Saved & Logits+CE & Bwd Recomp & Upd Work & Ret.\ Grad & Peak Alloc & Peak Resv \\
+\midrule
+\texttt{bf16\_adamw} (Off)        & 405.1 & 1278.1 & 30.3 &  50.5 &  0.0 & 128.9 & 1733.7 & 1816.0 \\
+\texttt{bf16\_adamw} (On)         & 396.6 &   90.0 & 30.5 & 184.7 &  0.0 & 126.5 &  671.3 &  792.0 \\
+\texttt{bf16\_adamw\_fused} (On)  & 397.1 &   88.0 & 30.3 & 205.7 &  4.8 &   1.0 &  695.5 &  744.0 \\
+\texttt{bf16\_adam8bit} (On)      & 145.6 &   88.0 & 30.3 & 203.7 & 29.5 &   1.0 &  466.7 &  516.0 \\
+\texttt{bf16\_rms8bit} (On)       & 114.5 &   88.0 & 30.3 & 203.7 & 21.2 &   1.1 &  427.3 &  480.0 \\
+\texttt{ternary\_ste\_adam8bit} (On) & 145.6 & 88.0 & 30.3 & 204.8 & 28.3 &   1.0 &  466.7 &  516.0 \\
+\texttt{ternary\_adam8bit} (On)   & 119.2 &   88.0 & 30.3 & 212.8 & 29.6 &   1.2 &  449.5 &  504.0 \\
+\texttt{ternary\_rms8bit} (On)    &  88.1 &   88.0 & 30.3 & 212.8 & 26.8 &   1.2 &  415.7 &  472.0 \\
+\texttt{ternary\_ed\_158bit} (On) &  57.0 &   88.0 & 30.3 & 212.8 & 24.1 &   1.2 &  381.8 &  440.0 \\
+\midrule
+\multicolumn{9}{@{}l}{\emph{Eight-Width Fixed-Budget Ceilings (Peak Alloc / Resv in MiB, $B=8, T=512$; $\le 675 / 1200 / 1660\text{ MiB}$ budgets)}} \\
+Mode & \texttt{w256} (6.4M) & \texttt{small} (14.2M) & \texttt{med} (32.1M) & \texttt{w640} (59.5M) & \texttt{large} (84.9M) & \texttt{w896} (117M) & \texttt{xl} (151.8M) & \texttt{w1280} (237.9M) \\
+\midrule
+\texttt{bf16\_adamw}      & 197.3 / 274 & 348.3 / 430 & 675.4 / 816 & 1197.3 / 1294 & 1660.1 / 1846 & 2291.4 / 2492 & 2933.5 / 3166 & 4571.3 / 5160 \\
+\texttt{bf16\_adam8bit}   & 190.5 / 228 & 303.4 / 332 & 466.7 / 516 &  681.2 / 756  &  876.5 / 938  & 1102.7 / 1236 & 1343.0 / 1468 & 1899.3 / 2016 \\
+\texttt{ternary\_rms8bit} & 182.3 / 218 & 284.7 / 312 & 415.7 / 472 &  590.3 / 670  &  738.5 / 820  &  913.1 / 1026 & 1099.7 / 1214 & 1512.8 / 1656 \\
+\midrule
+\multicolumn{9}{@{}l}{\emph{Forward-Only Inference Benchmark ($T=512$, training residuals dropped for ternary)}} \\
+Size & Format & \multicolumn{2}{r}{Lin.\ Wt (MiB)} & \multicolumn{2}{r}{$B=1$ Alloc / ms} & \multicolumn{2}{r}{$B=8$ Alloc / ms} & Compression \\
+\midrule
+\texttt{medium} (32.1M) & BF16 / $5$-trit & \multicolumn{2}{r}{61.25 / 6.33} & \multicolumn{2}{r}{84.72 (7.11) / 35.53 (12.80)} & \multicolumn{2}{r}{125.62 (43.30) / 113.80 (73.35)} & $9.68\times$ wt \\
+\texttt{large} (84.9M)  & BF16 / $5$-trit & \multicolumn{2}{r}{162.00 / 16.56} & \multicolumn{2}{r}{194.37 (13.49) / 53.55 (25.10)} & \multicolumn{2}{r}{254.15 (89.43) / 166.57 (141.73)} & $9.78\times$ wt \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_lm_compute_pareto.pdf}
+  \caption{(a) Five-width \texttt{enwik8} validation BPC vs.\ pure-PyTorch wall-clock runtime (\texttt{w640} \texttt{TernaryRMS8bit} beats \texttt{large} $\text{BF16+8bit Adam}$ in BPC, Peak Allocated, and wall-clock time). (b) Micro-batch scaling ($B \in \{4, 8, 16, 32\}$) on \texttt{medium} ($32.1\text{M}$).}
+  \label{fig:compute}
+\end{figure}
+
+\paragraph{Phase breakdown, fused-AdamW paradox, and fixed-budget ceilings.}
+Table~\ref{tab:systems} (top) decomposes every non-persistent MiB during training:
+activation checkpointing cuts $1{,}062\text{ MiB}$ ($1733.7 \to 671.3\text{ MiB}$), leaving $88.0\text{ MiB}$ in saved checkpoint boundaries, $30.3\text{ MiB}$ in logits+CE, and $\sim 204\text{--}213\text{ MiB}$ in single-block backward recomputation plus $\sim 27\text{--}30\text{ MiB}$ transient $8$-bit update workspace.
+This phase trace also resolves why \texttt{bf16\_adamw\_fused} reduces Peak Reserved by $48\text{ MiB}$ ($792.0 \to 744.0\text{ MiB}$) while raising Peak Allocated by $+24.2\text{ MiB}$ ($671.3 \to 695.5\text{ MiB}$): eliminating retained \texttt{weight.grad} ($126.5 \to 1.0\text{ MiB}$) cuts Peak Reserved, but running \texttt{apply\_dense\_grad\_} in-place while block backward activations are still live overlaps FP32 update temporaries with recomputed activations (whereas deferred \texttt{optimizer.step()} runs after activations are freed). Switching to $8$-bit fused states in \texttt{bf16\_adam8bit} drops Peak Allocated to $466.7\text{ MiB}$ ($-204.6\text{ MiB}$ vs.\ \texttt{bf16\_adamw}), $5$-trit packing drops it to $449.5\text{ MiB}$ (\texttt{ternary\_adam8bit}), and dropping $m_t$ in \texttt{TernaryRMS8bit} drops it further to \textbf{415.7\,MiB} ($472.0\text{ MiB}$ Reserved).
+
+Across the $8$-width fixed-budget grid (Table~\ref{tab:systems}, middle), \texttt{TernaryRMS8bit} fits $59.5\text{M}$ (\texttt{w640}, $590.3\text{ MiB}$ probe) under \texttt{medium} $\text{BF16+AdamW}$'s $675.4\text{ MiB}$ ceiling ($1.85\times$ params), $151.8\text{M}$ (\texttt{xl}, $1099.7\text{ MiB}$) under \texttt{w640} $\text{BF16+AdamW}$'s $1197.3\text{ MiB}$ ceiling ($2.55\times$ params), and $237.9\text{M}$ (\texttt{w1280}, $1512.8\text{ MiB}$) under \texttt{large} $\text{BF16+AdamW}$'s $1660.1\text{ MiB}$ ceiling ($2.80\times$ params).
+Figure~\ref{fig:compute}b sweeps micro-batch size $B \in \{4, 8, 16, 32\}$ on \texttt{medium}: \texttt{TernaryRMS8bit} saves substantial Peak Allocated memory at $B=4$ ($273.6$ vs.\ $650.5\text{ MiB}$), $B=8$ ($415.7$ vs.\ $675.4\text{ MiB}$), and $B=16$ ($708.4$ vs.\ $842.8\text{ MiB}$), before activation memory overtakes weight-state savings at $B=32$ ($1287.9$ vs.\ $1283.0\text{ MiB}$ Allocated for \texttt{bf16\_adamw}, while still retaining $-168\text{ MiB}$ lower Peak Reserved: $1420.0$ vs.\ $1588.0\text{ MiB}$, and remaining below \texttt{bf16\_adam8bit}'s $1325.6\text{ MiB}$).
+
+\paragraph{Inference footprint and pure-PyTorch wall-clock overhead.}
+Table~\ref{tab:systems} (bottom) verifies real $5$-trit/byte deployment memory: linear weights compress $9.68\text{--}9.78\times$ ($6.33$ vs.\ $61.25\text{ MiB}$ on \texttt{medium}, $16.56$ vs.\ $162.00\text{ MiB}$ on \texttt{large}), cutting $B=1$ Peak inference Allocated memory $2.38\times$ on \texttt{medium} ($35.53$ vs.\ $84.72\text{ MiB}$) and $3.63\times$ on \texttt{large} ($53.55$ vs.\ $194.37\text{ MiB}$).
+Because LUT unpacking and blockwise $8$-bit quantization run as unfused PyTorch operations rather than fused Triton/CUDA kernels, \texttt{TernaryRMS8bit} incurs $\approx 1.84\times$ per-step wall-clock overhead vs.\ cuBLAS $\text{BF16+AdamW}$ ($977.6\text{ s}$ vs.\ $531.8\text{ s}$ on \texttt{medium}) and $\approx 1.16\times$ vs.\ $\text{BF16+8bit Adam}$ ($844.4\text{ s}$), and $1.58\text{--}1.88\times$ inference latency overhead. Notably, however, \texttt{w640} \texttt{TernaryRMS8bit} ($1.7049\text{ BPC}$ in $1497\text{ s}$ at $603.1\text{ MiB}$) outperforms tuned \texttt{large} $\text{BF16+8bit Adam}$ ($1.7449\text{ BPC}$ in $1850\text{ s}$ at $882.5\text{ MiB}$) on quality, Peak Allocated memory, and wall-clock time simultaneously (Figure~\ref{fig:compute}a). Note also that all Transformer arms above run identical block checkpointing ($\sim 33\%$ extra total FLOPs, $2\times$ forward FLOPs, relative to uncheckpointed training).
+
+\paragraph{Limitations.}
+Our language modeling experiments use byte-level \texttt{enwik8} on a single $8\text{ GiB}$ GPU; multi-width and $10{,}000$-step scaling curves are single-seed ($42$), whereas $3$-seed replication focuses on the core $32.1\text{M}$ comparison. Scaling to subword tokenizers, higher tokens-per-parameter regimes at larger model scales, multi-billion-parameter distributed training, and custom warp-level CUDA/Triton kernels (fusing $5$-trit unpacking, tensor-core GEMM, and block-compressed residuals, e.g., to exploit $\sim 30\%$ zero sparsity or compress the $1.00\text{ B/p}$ residual buffer) remains open future work.
+
+% ==============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+By pairing exact $5$-trit/byte packing ($1.60\text{ bpw}$), depth-scaled residual initialization, block-checkpointed layerwise backward updates, and second-moment-only $8$-bit Error Diffusion (\texttt{TernaryRMS8bit}, $2.24\text{ B/linear-param}$), latent-free ternary networks strictly improve Peak PyTorch memory Pareto frontiers across $2{,}500$-step Transformer scales up to $151.8\text{M}$ parameters. Across three seeds on $32.1\text{M}$ \texttt{enwik8} models, \texttt{TernaryRMS8bit} improves upon $2{,}500$-step-tuned $\text{BF16+8bit Adam}$ ($-0.0932\text{ BPC}$), tuned $\text{BF16+AdamW}$ ($-0.1184\text{ BPC}$), ternary STE ($-0.2022\text{ BPC}$), $1$-bit \texttt{ScalarAdam8bit} ($-0.0660\text{ BPC}$), and \texttt{TernaryAdam8bit} ($-0.0390\text{ BPC}$), while mechanistic controls confirm that removing $\beta_1$ succeeds specifically by preventing double-integration damping with the $\Sigma\Delta$ residual. On longer $10{,}000$-step ($2.89\text{ tok/param}$) runs, \texttt{TernaryAdam8bit} overtakes \texttt{TernaryRMS8bit} ($1.5529$ vs.\ $1.5575$ with $\log\sqrt{v}$), delineating the SNR crossover between undertrained and high-token regimes while producing $9.7\times$ smaller ternary inference weights.
+
+\paragraph{Reproducibility.}
+All training code, raw JSON logs, figure scripts (\texttt{paper/make\_figures.py}), and verification checks (\texttt{paper/check\_paper.py}) are available at \url{https://github.com/leo-gan/binary-optimizers}. The repository includes $34$ CPU unit tests covering fused-vs-eager bit-parity across all $15$ fused layers, exact \texttt{tensor.nbytes} reconciliation, clipping modes, and fixed ECO flips (all $34$ pass).
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

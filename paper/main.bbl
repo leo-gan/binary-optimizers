@@ -1,0 +1,139 @@
+\begin{thebibliography}{26}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Bonin(2026)]{bonin2026error}
+Pierre-Olivier Bonin.
+\newblock Error diffusion replaces latent weights: Training binary-weight language models on a few bits of dithered state.
+\newblock In \emph{NeurIPS Workshop on SLM-Agents}, 2026.
+\newblock arXiv:2610.34566.
+
+\bibitem[Chen et~al.(2016)Chen, Xu, Zhang, and Guestrin]{chen2016training}
+Tianqi Chen, Bing Xu, Chiyuan Zhang, and Carlos Guestrin.
+\newblock Training deep nets with sublinear memory cost.
+\newblock \emph{arXiv preprint arXiv:1604.06174}, 2016.
+
+\bibitem[Chen et~al.(2023)Chen, Liang, Huang, Real, Wang, Liu, Pham, Dong, Luong, Hsieh, Lu, and Le]{chen2023symbolic}
+Xiangning Chen, Chen Liang, Da~Huang, Esteban Real, Kaiyuan Wang, Yao Liu, Hieu Pham, Xuanyi Dong, Thang Luong, Cho-Jui Hsieh, Yifeng Lu, and Quoc~V. Le.
+\newblock Symbolic discovery of optimization algorithms.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2023.
+
+\bibitem[Courbariaux et~al.(2015)Courbariaux, Bengio, and David]{courbariaux2015binaryconnect}
+Matthieu Courbariaux, Yoshua Bengio, and Jean-Pierre David.
+\newblock {BinaryConnect}: Training deep neural networks with binary weights during propagations.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2015.
+
+\bibitem[Dettmers et~al.(2022)Dettmers, Lewis, Shleifer, and Zettlemoyer]{dettmers2022eightbit}
+Tim Dettmers, Mike Lewis, Sam Shleifer, and Luke Zettlemoyer.
+\newblock 8-bit optimizers via block-wise quantization.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2022.
+
+\bibitem[Floyd and Steinberg(1976)]{floyd1976adaptive}
+Robert~W. Floyd and Louis Steinberg.
+\newblock An adaptive algorithm for spatial greyscale.
+\newblock \emph{Proceedings of the Society for Information Display}, 17\penalty0 (2):\penalty0 75--77, 1976.
+
+\bibitem[Gupta et~al.(2015)Gupta, Agrawal, Gopalakrishnan, and Narayanan]{gupta2015deep}
+Suyog Gupta, Ankur Agrawal, Kailash Gopalakrishnan, and Pritish Narayanan.
+\newblock Deep learning with limited numerical precision.
+\newblock In \emph{International Conference on Machine Learning (ICML)}, 2015.
+
+\bibitem[Helwegen et~al.(2019)Helwegen, Widdicombe, Geiger, Liu, Cheng, and Nusselder]{helwegen2019bop}
+Koen Helwegen, James Widdicombe, Lukas Geiger, Zechun Liu, Kwang-Ting Cheng, and Roeland Nusselder.
+\newblock Latent weights do not exist: Rethinking binarized neural network optimization.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2019.
+
+\bibitem[Hubara et~al.(2016)Hubara, Courbariaux, Soudry, El-Yaniv, and Bengio]{courbariaux2016binarized}
+Itay Hubara, Matthieu Courbariaux, Daniel Soudry, Ran El-Yaniv, and Yoshua Bengio.
+\newblock Binarized neural networks.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2016.
+
+\bibitem[Krizhevsky(2009)]{krizhevsky2009learning}
+Alex Krizhevsky.
+\newblock Learning multiple layers of features from tiny images.
+\newblock Technical report, University of Toronto, 2009.
+
+\bibitem[Kumar et~al.(2025)Kumar, Ankner, Spector, Bordelon, Muennighoff, Paul, Pehlevan, R{\'e}, and Raghunathan]{kumar2025precision}
+Tanishq Kumar, Zachary Ankner, Benjamin~F. Spector, Blake Bordelon, Niklas Muennighoff, Mansheej Paul, Cengiz Pehlevan, Christopher R{\'e}, and Aditi Raghunathan.
+\newblock Scaling laws for precision.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2025.
+
+\bibitem[LeCun et~al.(1998)LeCun, Bottou, Bengio, and Haffner]{lecun1998mnist}
+Yann LeCun, L{\'e}on Bottou, Yoshua Bengio, and Patrick Haffner.
+\newblock Gradient-based learning applied to document recognition.
+\newblock \emph{Proceedings of the IEEE}, 86\penalty0 (11):\penalty0 2278--2324, 1998.
+
+\bibitem[Liu et~al.(2020)Liu, Shen, Savvides, and Cheng]{liu2020reactnet}
+Zechun Liu, Zhiqiang Shen, Marios Savvides, and Kwang-Ting Cheng.
+\newblock {ReActNet}: Towards precise binary neural network with generalized activation functions.
+\newblock In \emph{European Conference on Computer Vision (ECCV)}, 2020.
+
+\bibitem[Liu et~al.(2025)Liu, Zhao, Huang, Chen, Zhang, Zhao, Roy, Jin, Xiong, Shi, Xiao, Tian, Soran, Krishnamoorthi, Blankevoort, and Chandra]{liu2025paretoq}
+Zechun Liu, Changsheng Zhao, Hanxian Huang, Sijia Chen, Jing Zhang, Jiawei Zhao, Scott Roy, Lisa Jin, Yunyang Xiong, Yangyang Shi, Lin Xiao, Yuandong Tian, Bilge Soran, Raghuraman Krishnamoorthi, Tijmen Blankevoort, and Vikas Chandra.
+\newblock {ParetoQ}: Improving scaling laws in extremely low-bit {LLM} quantization.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2025.
+
+\bibitem[Ma et~al.(2024)Ma, Wang, Ma, Wang, Wang, Huang, Dong, Wang, Xue, and Wei]{ma2024era}
+Shuming Ma, Hongyu Wang, Lingxiao Ma, Lei Wang, Wenhui Wang, Shaohan Huang, Li~Dong, Ruiping Wang, Jilong Xue, and Furu Wei.
+\newblock The era of 1-bit {LLMs}: All large language models are in 1.58 bits.
+\newblock \emph{arXiv preprint arXiv:2402.17764}, 2024.
+
+\bibitem[Mahoney(2011)]{mahoney2011large}
+Matt Mahoney.
+\newblock Large text compression benchmark.
+\newblock \url{https://mattmahoney.net/dc/text.html}, 2011.
+
+\bibitem[Nikdan et~al.(2026)Nikdan, Zandieh, Alistarh, and Mirrokni]{nikdan2026eco}
+Mahdi Nikdan, Amir Zandieh, Dan Alistarh, and Vahab Mirrokni.
+\newblock {ECO}: Quantized training without full-precision master weights.
+\newblock \emph{arXiv preprint arXiv:2601.22101}, 2026.
+
+\bibitem[Rastegari et~al.(2016)Rastegari, Ordonez, Redmon, and Farhadi]{rastegari2016xnor}
+Mohammad Rastegari, Vicente Ordonez, Joseph Redmon, and Ali Farhadi.
+\newblock {XNOR-Net}: {ImageNet} classification using binary convolutional neural networks.
+\newblock In \emph{European Conference on Computer Vision (ECCV)}, 2016.
+
+\bibitem[Seide et~al.(2014)Seide, Fu, Droppo, Li, and Yu]{seide2014onebit}
+Frank Seide, Hao Fu, Jasha Droppo, Gang Li, and Dong Yu.
+\newblock 1-bit stochastic gradient descent and its application to data-parallel distributed training of speech {DNNs}.
+\newblock In \emph{Interspeech}, 2014.
+
+\bibitem[Shazeer(2020)]{shazeer2020glu}
+Noam Shazeer.
+\newblock {GLU} variants improve transformer.
+\newblock \emph{arXiv preprint arXiv:2002.05202}, 2020.
+
+\bibitem[Shazeer and Stern(2018)]{shazeer2018adafactor}
+Noam Shazeer and Mitchell Stern.
+\newblock Adafactor: Adaptive learning rates with sublinear memory cost.
+\newblock In \emph{International Conference on Machine Learning (ICML)}, 2018.
+
+\bibitem[Su et~al.(2024)Su, Ahmed, Lu, Pan, Bo, and Liu]{su2024roformer}
+Jianlin Su, Murtadha Ahmed, Yu~Lu, Shengfeng Pan, Wen Bo, and Yunfeng Liu.
+\newblock {RoFormer}: Enhanced transformer with rotary position embedding.
+\newblock \emph{Neurocomputing}, 568:\penalty0 127063, 2024.
+
+\bibitem[Tieleman and Hinton(2012)]{tieleman2012rmsprop}
+Tijmen Tieleman and Geoffrey Hinton.
+\newblock Lecture 6.5---{RMSProp}: Divide the gradient by a running average of its recent magnitude.
+\newblock COURSERA: Neural Networks for Machine Learning, 2012.
+
+\bibitem[Wang et~al.(2023)Wang, Ma, Dong, Huang, Wang, Ma, Yang, Wang, Wu, and Wei]{wang2023bitnet}
+Hongyu Wang, Shuming Ma, Li~Dong, Shaohan Huang, Huaijie Wang, Lingxiao Ma, Fan Yang, Ruiping Wang, Yi~Wu, and Furu Wei.
+\newblock {BitNet}: Scaling 1-bit transformers for large language models.
+\newblock \emph{arXiv preprint arXiv:2310.11453}, 2023.
+
+\bibitem[Zhang and Sennrich(2019)]{zhang2019root}
+Biao Zhang and Rico Sennrich.
+\newblock Root mean square layer normalization.
+\newblock In \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2019.
+
+\bibitem[Zhao et~al.(2024)Zhao, Zhang, Chen, Wang, Anandkumar, and Tian]{zhao2024galore}
+Jiawei Zhao, Zhenyu Zhang, Beidi Chen, Zhangyang Wang, Anima Anandkumar, and Yuandong Tian.
+\newblock {GaLore}: Memory-efficient {LLM} training by gradient low-rank projection.
+\newblock In \emph{International Conference on Machine Learning (ICML)}, 2024.
+
+\end{thebibliography}
