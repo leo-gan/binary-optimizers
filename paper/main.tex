@@ -481,7 +481,7 @@ Size & Format & \multicolumn{2}{r}{Lin.\ Wt (MiB)} & \multicolumn{2}{r}{$B=1$ Al
 }
 \end{table}
 
-\begin{figure}[t]
+\begin{figure}[htbp]
   \centering
   \includegraphics[width=\textwidth]{figures/fig4_lm_compute_pareto.pdf}
   \caption{(a) Five-width \texttt{enwik8} validation BPC vs.\ pure-PyTorch wall-clock runtime (\texttt{w640} \texttt{TernaryRMS8bit} beats \texttt{large} $\text{BF16+8bit Adam}$ in BPC, Peak Allocated, and wall-clock time). (b) Micro-batch scaling ($B \in \{4, 8, 16, 32\}$) on \texttt{medium} ($32.1\text{M}$).}
@@ -503,6 +503,7 @@ Because LUT unpacking and blockwise $8$-bit quantization run as unfused PyTorch 
 \paragraph{Limitations.}
 Our language modeling experiments use byte-level \texttt{enwik8} on a single $8\text{ GiB}$ GPU; multi-width and $10{,}000$-step scaling curves are single-seed ($42$), whereas $3$-seed replication focuses on the core $32.1\text{M}$ comparison. Scaling to subword tokenizers, higher tokens-per-parameter regimes at larger model scales, multi-billion-parameter distributed training, and custom warp-level CUDA/Triton kernels (fusing $5$-trit unpacking, tensor-core GEMM, and block-compressed residuals, e.g., to exploit $\sim 30\%$ zero sparsity or compress the $1.00\text{ B/p}$ residual buffer) remains open future work.
 
+\clearpage
 % ==============================================================================
 \section{Conclusion}
 \label{sec:conclusion}
