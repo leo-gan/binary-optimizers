@@ -1,0 +1,589 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{url}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+  pdftitle={Unified-1B: Training Ternary Language Models with 1.03 Bytes per Linear Parameter},
+  pdfauthor={Leonid Ganeline}
+}
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\title{Unified-1B: Training Ternary Language Models with 1.03 Bytes per Linear Parameter}
+\author{Leonid Ganeline\thanks{Code, Triton kernels, and experiment scripts: \url{https://github.com/leo-gan/binary-optimizers}.}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Standard mixed-precision \texttt{BF16+AdamW} stores $12.0\,\mathrm{B/p}$ (bytes per linear parameter) of persistent weights and optimizer states, while latent-free ternary error-diffusion with quantized per-element second moments still requires $2.24\,\mathrm{B/p}$.
+We introduce \textbf{Unified-1B}, a ternary pretraining architecture that packs each weight's discrete ternary value $w \in \{-1, 0, +1\}$ and bounded error-diffusion residual into a single persistent \texttt{int8} integer ($1.00\,\mathrm{B/p}$), updated via rank-$1$ row/column factored second moments (\texttt{Adafactor}) and stochastic rounding.
+On $32.1\mathrm{M}$-parameter linear GPT blocks (Table~\ref{tab:acct_linear}), \texttt{Unified-1B} holds $1.0324\,\mathrm{B/p}$ of persistent linear state ($1.0000$ \texttt{int8} buffer + $0.0123$ \texttt{FP32} factors + $0.0067$ per-row \texttt{FP32} scale $\alpha$ + $0.0134$ \texttt{FP32} scale optimizer state), cutting persistent linear memory by $91.4\%$ vs.\ \texttt{BF16+AdamW} ($12.00\,\mathrm{B/p}$), $48.7\%$ vs.\ \texttt{BF16+Adafactor+SR} ($2.0123\,\mathrm{B/p}$), and $53.8\%$ vs.\ \texttt{Ternary+RMS8} ($2.2357\,\mathrm{B/p}$); total-model savings including untied embeddings reach $45.2\%$--$57.9\%$ at an analytic $32\mathrm{k}$ BPE vocabulary (Table~\ref{tab:acct_model}).
+Across $5$ seeds on \texttt{enwik8} ($2{,}500$ steps, Table~\ref{tab:main_results}), \texttt{Unified-1B+Triton} achieves $1.7342 \pm 0.0068$ validation BPC, outperforming \texttt{BF16+AdamW} by $0.1614$ BPC (Holm $p = 2.6\times 10^{-4}$), tuned \texttt{BF16+Adafactor+SR} ($3$ seeds at $\eta=4\times 10^{-4}$) by $0.1934$ BPC (Holm $p = 2.2\times 10^{-4}$), and \texttt{Ternary+RMS8} by $0.0213$ BPC (Holm $p = 0.030$).
+Causal isolation controls (Table~\ref{tab:controls}) establish that neither \texttt{BF16} rounding loss (\texttt{FP32+Adafactor}: $1.8564$ vs.\ $1.7397$) nor continuous \texttt{int8} fixed-point steps without ternarization (\texttt{Int8-FixedPoint}: $1.9163$) reproduces this gain, isolating ternarization as the active inductive driver, whereas on a single-seed $10{,}000$-step horizon (\texttt{small}, $14.2\mathrm{M}$) \texttt{BF16+AdamW} closes the gap ($1.5616$ vs.\ $1.5512$ BPC, Table~\ref{tab:scaling}).
+Under round-robin interleaved GPU timing with standard \texttt{BF16} gradient checkpointing across all baselines (Table~\ref{tab:systems}), multi-pass fused Triton kernels run at $1.051\times$--$1.113\times$ \texttt{BF16+AdamW} step latency; adding optional per-token \texttt{INT8} checkpoint compression runs at $1.076\times$--$1.165\times$ latency while reducing measured NVML process RAM by $58.0\%$ at $B=8$ ($402$ vs.\ $956\,\mathrm{MiB}$) and $45.3\%$ at $B=32$ ($938$ vs.\ $1716\,\mathrm{MiB}$).
+As a bounded deployment extension (Section~\ref{sec:sparse24}, Table~\ref{tab:sparse24}), native $2{:}4$ sparse ternary training exports to base-$33$ packed weights ($0.1667\,\mathrm{B/p}$; $5.309\,\mathrm{MiB}$ w/ $\alpha$ on \texttt{medium}) at a $+0.136$--$0.257$ BPC quality tax and no inference speedup under PyTorch's current \texttt{cuSPARSELt} runtime.
+\end{abstract}
+
+%======================================================================
+\section{Introduction}
+\label{sec:intro}
+%======================================================================
+
+Low-bit language models shrink inference weights to $1$--$2$ bits per parameter~\cite{wang2023bitnet,ma2024era}, yet training them with mixed-precision \texttt{BF16+AdamW}~\cite{kingma2015adam,loshchilov2019decoupled} requires $12.0\,\mathrm{B/p}$ of persistent parameter and optimizer state.
+Even latent-free quantization methods that replace full-precision master weights via stochastic rounding~\cite{gupta2015deep,ozkara2025stochastic}, error feedback~\cite{nikdan2026eco,courbariaux2016binarized}, or discrete error diffusion~\cite{bonin2026error} still carry separate per-element second moments or residual buffers totaling over $2.2\,\mathrm{B/p}$~\cite{ganeline2026secondmoment}.
+
+We investigate whether a ternary Transformer can be trained directly from scratch using \emph{approximately one byte per linear parameter} in persistent state---dropping both separate master weights and per-element optimizer variance tensors---without sacrificing convergence or wall-clock throughput, and what mechanisms explain its optimization behavior relative to continuous low-precision baselines.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+  \item \textbf{Single-byte unified architecture (\texttt{Unified-1B}):} Each linear weight is encoded on a uniform symmetric \texttt{int8} fixed-point grid ($1.00\,\mathrm{B/p}$) whose sign-magnitude threshold decodes ternary weights $w \in \{-1, 0, +1\}$ and leaves the sub-threshold quantization residual implicit. Pairing this code with rank-$1$ row/column \texttt{Adafactor} normalization~\cite{shazeer2018adafactor} ($0.0123\,\mathrm{B/p}$) and learnable per-row \texttt{FP32} scales $\alpha$ with \texttt{FP32} AdamW states ($0.0201\,\mathrm{B/p}$) yields $1.0324\,\mathrm{B/p}$ persistent linear memory on $32.1\mathrm{M}$-parameter blocks.
+  \item \textbf{Multi-pass Triton kernels and per-token \texttt{INT8} checkpointing:} A custom Triton backend~\cite{tillet2019triton} (an unpack kernel plus up to three update kernels) avoids \texttt{FP32} matrix temporaries and matches PyTorch deterministic updates across $1{,}000$ steps to $99.9996\%$ identical ternary weights ($\le 10^{-12}$ factor error). Optional per-token symmetric \texttt{INT8} activation checkpointing~\cite{chen2016training,chen2021actnn} cuts NVML process footprint by $45\%$--$58\%$ over \texttt{BF16}-checkpointed baselines.
+  \item \textbf{Causal isolation and multi-seed controls:} Using a tuned $3$-seed \texttt{BF16+Adafactor} baseline, an \texttt{FP32}-master \texttt{Adafactor} control, a fixed-point \texttt{int8} continuous control, and $3$-seed deterministic RNE vs.\ SR ablations, we separate numerical precision effects from ternarization and find that discrete ternary decoding drives early-training BPC gains while \texttt{BF16+AdamW} catches up on a $10{,}000$-step horizon.
+  \item \textbf{Bounded $2{:}4$ deployment extension:} We evaluate native $2{:}4$ semi-structured training~\cite{mishra2021accelerating} exportable via base-$33$ packing ($1.333\,\mathrm{bpw}$), documenting both its quality tax and its lack of runtime speedup under current PyTorch \texttt{cuSPARSELt} kernels on an $8\mathrm{GB}$ consumer GPU.
+\end{enumerate}
+
+%======================================================================
+\section{TIMR Accounting and Memory Projection}
+\label{sec:timr}
+%======================================================================
+
+Memory comparisons across quantized training methods often conflate persistent linear states, nonlinear embeddings, transient activations, and target deployment formats. We therefore separate persistent ratios (\textbf{TIMR}) from runtime peak ratios (\textbf{RDMR}) and always annotate the inference reference basis.
+
+\begin{definition}[TIMR and Runtime Memory Ratio]
+\label{def:timr}
+For training configuration $\mathcal{T}$ and deployment basis $\mathcal{I} \in \{\mathcal{I}_{\mathrm{BF16}}, \mathcal{I}_{\mathrm{pack}}\}$ (denoting dense \texttt{BF16} at $2.00\,\mathrm{B/p}$ or packed $1.6$-bit ternary linear weights at $0.20\,\mathrm{B/p}$~\cite{wang2024bitnetcpp} plus \texttt{BF16} scales/nonlinear weights), we define:
+\begin{align}
+  \mathrm{TIMR}_{\mathrm{lin}}(\mathcal{T}, \mathcal{I})
+    &= \frac{M_{\mathrm{train,lin}}(\mathcal{T})}{M_{\mathrm{infer,lin}}(\mathcal{I})}, \label{eq:timr_lin}\\
+  \mathrm{TIMR}_{\mathrm{model}}(\mathcal{T}, \mathcal{I})
+    &= \frac{M_{\mathrm{train,lin}}(\mathcal{T}) + M_{\mathrm{train,nonlin}}(\mathcal{T})}{M_{\mathrm{infer,lin}}(\mathcal{I}) + M_{\mathrm{infer,nonlin}}(\mathcal{I})}, \label{eq:timr_model}\\
+  \mathrm{RDMR}(\mathcal{T}, \mathcal{I}; B, L)
+    &= \frac{M_{\mathrm{peak}}(B, L)}{M_{\mathrm{infer,lin}}(\mathcal{I}) + M_{\mathrm{infer,nonlin}}(\mathcal{I})}, \label{eq:rdmr}
+\end{align}
+where $M_{\mathrm{train,lin}}$ counts all linear persistent parameter and optimizer tensors held between steps, $M_{\mathrm{train,nonlin}}$ counts norms, embeddings, LM head, and their optimizer states, and $M_{\mathrm{peak}}(B,L)$ is measured peak GPU process or allocator memory.
+\end{definition}
+
+Table~\ref{tab:acct_linear} gives an exact persistent-tensor audit across all six training modes on \texttt{medium} ($32{,}112{,}640$ linear parameters). Notice that in PyTorch \texttt{BF16+AdamW} with \texttt{autocast(bfloat16)}, parameters persist in \texttt{FP32} ($4.00\,\mathrm{B/p}$) alongside two \texttt{FP32} moments ($8.00\,\mathrm{B/p}$ = $12.00\,\mathrm{B/p}$ total), whereas \texttt{BF16} weights are cast transiently per forward/backward call. Under $\mathcal{I}_{\mathrm{BF16}}$ ($2.00\,\mathrm{B/p}$), \texttt{Unified-1B} achieves $\mathrm{TIMR}_{\mathrm{lin}}(\mathcal{I}_{\mathrm{BF16}}) = 0.516\times$ (training in half the persistent byte footprint of its \texttt{BF16} checkpoint); relative to $2$-bit ternary + \texttt{FP32} per-row $\alpha$ ($0.2567\,\mathrm{B/p}$), $\mathrm{TIMR}_{\mathrm{lin}}$ is $4.02\times$ vs.\ $46.75\times$ for \texttt{BF16+AdamW}.
+
+Table~\ref{tab:acct_model} reports full-model persistent state on byte-level \texttt{enwik8} ($V=256$) alongside an analytic projection to an untied $V=32{,}000$ BPE vocabulary (with embeddings and LM head kept in \texttt{FP32+AdamW} at $12\,\mathrm{B/p}$ during training and \texttt{BF16} at $2\,\mathrm{B/p}$ at inference), reporting \emph{both} deployment bases ($\mathcal{I}_{\mathrm{BF16}}$ and $\mathcal{I}_{\mathrm{pack}}$) explicitly across all methods. When embeddings dominate at small width ($V=32\mathrm{k}$), total persistent savings still reach $45.2\%$ on \texttt{medium} ($406.74$ vs.\ $742.62\,\mathrm{MiB}$, $\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{BF16}}) = 3.29\times$, $\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{pack}}) = 5.92\times$) and $57.9\%$ on \texttt{large} ($645.48$ vs.\ $1534.72\,\mathrm{MiB}$, $\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{BF16}}) = 2.52\times$, $\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{pack}}) = 5.87\times$).
+
+\begin{table}[t]
+  \centering
+  \caption{Strict persistent linear-tensor audit on \texttt{medium} ($32{,}112{,}640$ linear params, $\mathrm{B/p}$). Only tensors retained between optimizer steps are counted.}
+  \label{tab:acct_linear}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Tensor Component ($\mathrm{B/p}$) & \texttt{BF16+AdamW}$^\dagger$ & \texttt{FP32+AF} & \texttt{Ternary+RMS8} & \texttt{BF16+AF+SR} & \texttt{Int8-FP} & \texttt{Unified-1B} \\
+    \midrule
+    Primary weight / code buffer & $4.0000$ (\texttt{FP32}) & $4.0000$ (\texttt{FP32}) & $0.2000$ (5-trit) & $2.0000$ (\texttt{BF16}) & $1.0000$ (\texttt{int8}) & $1.0000$ (\texttt{int8}) \\
+    Residual buffer & --- & --- & $1.0000$ (\texttt{int8}) & --- & (implicit in \texttt{int8}) & (implicit in \texttt{int8}) \\
+    Second-moment / factors & $8.0000$ (\texttt{FP32} $m,v$) & $0.0123$ (\texttt{FP32} $r,c$) & $1.0156$ (8-bit $v$) & $0.0123$ (\texttt{FP32} $r,c$) & $0.0123$ (\texttt{FP32} $r,c$) & $0.0123$ (\texttt{FP32} $r,c$) \\
+    Per-row $\alpha$ + AdamW (\texttt{FP32}) & --- & --- & $0.0201$ & --- & $0.0201$ & $0.0201$ \\
+    \midrule
+    \textbf{Total Linear Persistent} & $12.0000$ & $4.0123$ & $2.2357$ & $2.0123$ & \textbf{1.0324} & \textbf{1.0324} \\
+    $\mathrm{TIMR}_{\mathrm{lin}}(\mathcal{I}_{\mathrm{BF16}})$ ($2.00\,\mathrm{B/p}$) & $6.000\times$ & $2.006\times$ & $1.118\times$ & $1.006\times$ & \textbf{0.516}$\times$ & \textbf{0.516}$\times$ \\
+    $\mathrm{TIMR}_{\mathrm{lin}}$ vs.\ $2$-bit+$\alpha$ ($0.2567\,\mathrm{B/p}$) & $46.75\times$ & $15.63\times$ & $8.71\times$ & $7.84\times$ & \textbf{4.02}$\times$ & \textbf{4.02}$\times$ \\
+    \bottomrule
+  \end{tabular}%
+  }
+  \par\smallskip\raggedright\footnotesize
+  $^\dagger$\texttt{BF16+AdamW} under \texttt{autocast(bfloat16)} retains persistent \texttt{FP32} master weights and moments ($12.0\,\mathrm{B/p}$) without a separate persistent \texttt{BF16} copy. \texttt{Unified-1B} totals $1.0435\,\mathrm{B/p}$ on \texttt{small} ($14.2\mathrm{M}$) and $1.0217\,\mathrm{B/p}$ on \texttt{large} ($84.9\mathrm{M}$).
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \caption{Full-model persistent training memory (measured at $V=256$ and projected to untied $V=32{,}000$ BPE embeddings) vs.\ two explicit deployment denominators ($\mathcal{I}_{\mathrm{BF16}}$ and $\mathcal{I}_{\mathrm{pack}}$) on \texttt{medium} ($32.1\mathrm{M}$ linear).}
+  \label{tab:acct_model}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Metric / Ratio & \texttt{BF16+AdamW} & \texttt{FP32+AF} & \texttt{Ternary+RMS8} & \texttt{BF16+AF+SR} & \texttt{Int8-FP} & \texttt{Unified-1B} \\
+    \midrule
+    Measured Persistent, $V=256$ ($\mathrm{MiB}$) & $370.623$ & $126.000$ & $71.593$ & $64.750$ & $34.740$ & \textbf{34.740} \\
+    Measured $\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{BF16}})$ ($61.79\,\mathrm{MiB}$) & $6.00\times$ & $2.04\times$ & $1.16\times$ & $1.05\times$ & \textbf{0.56}$\times$ & \textbf{0.56}$\times$ \\
+    Measured $\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{pack}})$ ($V=256$) & $6.00\times$ & $2.04\times$ & $10.73\times$ & $1.05\times$ & $1.11\times$ & $5.21\times$ \\
+    \midrule
+    Projected Train, $V=32\mathrm{k}$ ($\mathrm{MiB}$) & $742.62$ & $498.00$ & $443.59$ & $436.75$ & $406.74$ & \textbf{406.74} \\
+    Projected $\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{BF16}})$ ($123.79\,\mathrm{MiB}$) & $6.00\times$ & $4.02\times$ & $3.58\times$ & $3.53\times$ & \textbf{3.29}$\times$ & \textbf{3.29}$\times$ \\
+    Projected $\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{pack}})$ & $6.00\times$ ($123.8$) & $4.02\times$ ($123.8$) & $6.46\times$ ($68.7$) & $3.53\times$ ($123.8$) & $4.37\times$ ($93.2$) & \textbf{5.92}$\times$ ($68.7$) \\
+    \bottomrule
+  \end{tabular}%
+  }
+  \par\smallskip\raggedright\footnotesize
+  Parentheses in the bottom row list each method's $V=32\mathrm{k}$ deployment denominator ($\mathrm{MiB}$): $123.79$ (\texttt{BF16} linear), $93.17$ ($1$-byte fixed-point linear + \texttt{BF16} nonlin), and $68.67$ ($0.20\,\mathrm{B/p}$ packed ternary + \texttt{BF16} nonlin). On \texttt{large} ($84.9\mathrm{M}$ linear) at $V=32\mathrm{k}$, \texttt{Unified-1B} requires $645.48\,\mathrm{MiB}$ vs.\ $1534.72\,\mathrm{MiB}$ for \texttt{BF16+AdamW} ($\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{BF16}}) = 2.52\times$, $\mathrm{TIMR}_{\mathrm{model}}(\mathcal{I}_{\mathrm{pack}}) = 5.87\times$).
+\end{table}
+
+%======================================================================
+\section{Related Work}
+\label{sec:related}
+%======================================================================
+
+\paragraph{Master-weight-free and ternary pretraining.}
+Straight-Through Estimator (STE) binary and ternary networks~\cite{courbariaux2016binarized,bengio2013estimating,wang2023bitnet,ma2024era} require full-precision master weights alongside AdamW moments ($12$--$16\,\mathrm{B/p}$; BitNet~b1.58~\cite{ma2024era} retains standard full-precision latent parameters during training).
+Stochastic rounding removes FP32 master copies during \texttt{BF16} or fixed-point training~\cite{gupta2015deep,zamirai2020revisiting,ozkara2025stochastic}, BOP~\cite{helwegen2019bop} flips binary weights via thresholded momentum, ECO~\cite{nikdan2026eco} injects quantization error back into quantized momentum, and Bonin~\cite{bonin2026error} adapts Floyd--Steinberg error diffusion~\cite{floyd1976adaptive} with a $2$--$8$-bit discrete residual buffer to train binary language models while observing that a saturating integer accumulator can emulate an explicit residual buffer.
+Extending error diffusion to $1.58$-bit ternary Transformers with second-moment adaptation~\cite{ganeline2026secondmoment} still required $2.24\,\mathrm{B/p}$ due to separate weight packing and 8-bit per-element RMSProp~\cite{tieleman2012rmsprop}.
+\texttt{Unified-1B} operates strictly as an \texttt{int8} fixed-point latent weight with a thresholded ternary forward/backward view ($1.00\,\mathrm{B/p}$), coupled with factored \texttt{Adafactor} state ($0.0123\,\mathrm{B/p}$) and multi-pass Triton kernels.
+
+\paragraph{Factored optimizers.}
+Blockwise 8-bit Adam~\cite{dettmers2022eightbit}, rank-$1$ factored \texttt{Adafactor}~\cite{shazeer2018adafactor}, structured \texttt{Adam-mini}~\cite{zhang2025adammini}, subspace-projected \texttt{GaLore}~\cite{zhao2024galore}, fused \texttt{AdaLomo}~\cite{lv2024adalomo}, and orthogonalized \texttt{Muon}~\cite{jordan2024muon} reduce optimizer memory for continuous parameters. \texttt{Unified-1B} pairs factored second moments directly with fixed-point discrete rounding, and Appendix~\ref{app:ablations} shows why orthogonalized updates conflict with bounded ternary grids.
+
+\paragraph{Compressed activation checkpointing and $2{:}4$ deployment.}
+Activation checkpointing~\cite{chen2016training} and quantized saved-tensor compressors (\texttt{ActNN}~\cite{chen2021actnn}, \texttt{GACT}~\cite{liu2022gact}, \texttt{COAT}~\cite{xi2025coat}) target dynamic activations; we integrate lightweight per-token symmetric \texttt{INT8} boundary checkpointing on Pre-Norm GPT blocks (\texttt{RMSNorm}~\cite{zhang2019root}, \texttt{RoPE}~\cite{su2024roformer}, \texttt{SwiGLU}~\cite{shazeer2020glu}, SDPA~\cite{dao2022flashattention}). For deployment, Ampere $2{:}4$ sparse tensor cores~\cite{mishra2021accelerating,zhou2021learning} differ from packed CPU ternary LUT runtimes (\texttt{bitnet.cpp}~\cite{wang2024bitnetcpp}, \texttt{T-MAC}~\cite{wei2025tmac}); we benchmark PyTorch \texttt{SparseSemiStructuredTensor} on $8\mathrm{GB}$ GPU hardware directly.
+
+%======================================================================
+\section{Method: Unified-1B and Triton Kernel}
+\label{sec:method}
+%======================================================================
+
+\subsection{Single-Byte Ternary + Residual Representation}
+For each linear layer $W \in \mathbb{R}^{D_{\mathrm{out}} \times D_{\mathrm{in}}}$, \texttt{Unified-1B} stores one signed integer buffer $Z_q$ of shape $D_{\mathrm{out}} \times D_{\mathrm{in}}$ with entries in $\{-127, \dots, +127\}$ (\texttt{int8}, $1.00\,\mathrm{B/p}$), representing a bounded fixed-point latent coordinate $Z = Z_q \delta_z \in [-Z_{\max}, +Z_{\max}]$ with grid unit $\delta_z = Z_{\max} / 127$.
+We set $Z_{\max} = 1.5$ ($\delta_z \approx 0.01181$) and integer transition threshold $\tau = \lfloor 0.5 / \delta_z \rfloor = 42$. The active ternary matrix $W_t \in \{-1, 0, +1\}^{D_{\mathrm{out}} \times D_{\mathrm{in}}}$ decodes elementwise in $O(1)$ comparisons without any auxiliary weight copy:
+\begin{equation}
+  w_{ij} = \mathbb{I}(z_{q,ij} > \tau) - \mathbb{I}(z_{q,ij} < -\tau) \in \{-1, 0, +1\}.
+\end{equation}
+Codes $z_q \in [-42, +42]$ decode to $0$, $[+43, +127]$ to $+1$, and $[-127, -43]$ to $-1$, holding an implicit residual $e_{ij} = z_{q,ij}\delta_z - w_{ij}$ bounded in $[-0.5, +0.5]$ inside each cell plus $\pm 0.5$ saturation headroom beyond $\pm 1$.
+Each output row carries one learnable scale $\alpha \in \mathbb{R}^{D_{\mathrm{out}} \times 1}$ stored in \texttt{FP32} ($0.0067\,\mathrm{B/p}$ on \texttt{medium}) alongside \texttt{FP32} AdamW moments ($0.0134\,\mathrm{B/p}$, totaling $0.0201\,\mathrm{B/p}$), giving effective weights $\hat{W}_{ij} = |\alpha_i| w_{ij}$.
+
+\subsection{Exact Forward, Backward, and Autograd Equations}
+Let $X \in \mathbb{R}^{N \times D_{\mathrm{in}}}$ be flattened input activations and $G_Y = \partial \mathcal{L} / \partial Y \in \mathbb{R}^{N \times D_{\mathrm{out}}}$ be upstream gradients in \texttt{BF16}. On every pass, $W_t$ unpacks ephemerally from $Z_q$ into \texttt{BF16}:
+\begin{align}
+  Y &= |\alpha|^\top \odot (X W_t^\top), \label{eq:fwd}\\
+  G_X &= (G_Y \odot |\alpha|^\top) W_t, \label{eq:bwd_x}\\
+  G_{W,\mathrm{raw}} &= G_Y^\top X \in \mathbb{R}^{D_{\mathrm{out}} \times D_{\mathrm{in}}}, \label{eq:bwd_w}\\
+  g_{\alpha,i} &= \operatorname{sgn}(\alpha_i) \sum_{j=1}^{D_{\mathrm{in}}} (G_{W,\mathrm{raw}})_{ij}\, w_{ij}. \label{eq:bwd_alpha}
+\end{align}
+Computing \eqref{eq:bwd_alpha} directly from $G_{W,\mathrm{raw}}$ avoids allocating a separate $D_{\mathrm{out}} \times D_{\mathrm{in}}$ autograd buffer for $\alpha$. Note that weights update inside each layer's backward hook (\texttt{fused\_update=True}), eliminating persistent matrix gradient tensors ($64\,\mathrm{MiB}$ on \texttt{medium}); multi-step gradient accumulation or global cross-layer norm clipping can be enabled by deferring hooks (\texttt{fused\_update=False}).
+
+\subsection{Factored Second-Moment Normalization and Stochastic Rounding}
+Given unit-scaled STE gradients $G_{\mathrm{unit}} = |\alpha| \odot G_{W,\mathrm{raw}}$, each layer applies \textbf{per-layer} flat $L_2$ norm clipping at threshold $1.0$ ($G_{\mathrm{clip}} = G_{\mathrm{unit}} \cdot \min(1, 1 / (\|G_{\mathrm{unit}}\|_2 + 10^{-6}))$) and updates rank-$1$ \texttt{Adafactor} accumulators initialized to zero ($r_0 = \mathbf{0}$, $c_0 = \mathbf{0}$ in \texttt{FP32}, symmetric $\beta_2 = 0.95$, $\epsilon_1 = 10^{-30}$, $\epsilon_2 = 10^{-8}$):
+\begin{align}
+  r_t &= \beta_2 r_{t-1} + (1 - \beta_2)\!\left(\operatorname{mean}_j\!\left(G_{\mathrm{clip}}^2\right) + \epsilon_1\right) \in \mathbb{R}^{D_{\mathrm{out}}}, \\
+  c_t &= \beta_2 c_{t-1} + (1 - \beta_2)\!\left(\operatorname{mean}_i\!\left(G_{\mathrm{clip}}^2\right) + \epsilon_1\right) \in \mathbb{R}^{D_{\mathrm{in}}}, \\
+  \hat{V}_t &= \frac{r_t c_t^\top}{(1 - \beta_2^t)\,\operatorname{mean}(r_t)}, \qquad
+  D_t = \frac{G_{\mathrm{clip}}}{\sqrt{\hat{V}_t} + \epsilon_2},
+\end{align}
+where identical scalar $\beta_2$ and bias correction $(1 - \beta_2^t)$ are applied cleanly in $\hat{V}_t$ reconstruction across both PyTorch and Triton (with clip scaling applied to squared gradients before adding $\epsilon_1$), followed by update-RMS clipping $\tilde{D}_t = D_t \cdot \min(1, d_{\mathrm{clip}} / \mathrm{RMS}(D_t))$ at $d_{\mathrm{clip}} = 1.0$.
+With learning rate $\eta_t$, continuous target coordinates $Z_t^* = Z_{t-1} - \eta_t \tilde{D}_t$ map to grid coordinates $u_{ij} = Z^*_{t,ij} / \delta_z$ and round back into \texttt{int8} via unbiased stochastic rounding (SR)~\cite{gupta2015deep} or deterministic round-to-nearest-even (RNE):
+\begin{equation}
+  z_{q,ij}^{(t)} = \operatorname{clip}\!\Big(\lfloor u_{ij} \rfloor + \operatorname{Bernoulli}\big(u_{ij} - \lfloor u_{ij} \rfloor\big),\; -127,\; 127\Big).
+  \label{eq:sr_commit}
+\end{equation}
+
+\subsection{Properties of the Unified Buffer}
+\begin{remark}[Boundary bias and SR vs.\ RNE empirical equivalence]
+Because clipping to $[-127, 127]$ follows rounding in \eqref{eq:sr_commit}, expectation unbiasedness $\mathbb{E}[z_{q,ij}^{(t)}\delta_z] = Z^*_{t,ij}$ holds strictly on interior cells ($|u_{ij}| \le 127$), while boundary saturation is biased (kept below $1.05\%$ of coordinates empirically on \texttt{medium}; Section~\ref{sec:results}). On interior cells when $|\eta_t \tilde{D}_{t,ij}| < \delta_z / 2$, deterministic RNE stalls whereas SR preserves expected updates with Bernoulli variance $\le \delta_z^2 / 4 \approx 3.49 \times 10^{-5}$. Empirically across $3$ paired seeds over $2{,}500$ steps (Section~\ref{sec:results}), RNE matches or slightly edges out SR ($1.7413$ vs.\ $1.7564$ full-val BPC) with $4.2\times$ fewer late weight flips, indicating SR is optional over moderate horizons.
+\end{remark}
+
+\begin{remark}[Saturation headroom and per-row scale sensitivity]
+Allocating $[-127, 127]$ for $Z_{\max} = 1.5$ places ternary centers at $\pm 85$ with $\pm 0.5$ overshoot margin. Coarsening grid resolution to $Z_{\max}=2.0$ degrades \texttt{medium} validation BPC by $+0.0207$ ($1.7305 \to 1.7512$ eager). Freezing $\alpha$ at initialization shows $+0.0207$ strided BPC change on seed $42$ ($1.7231 \to 1.7438$), though only $+0.0050$ on $5.0\mathrm{M}$-token full-split validation ($1.7580 \to 1.7630$).
+\end{remark}
+
+\subsection{Multi-Pass Triton Backend and Per-Token INT8 Checkpointing}
+\label{sec:triton}
+In eager PyTorch, \eqref{eq:bwd_x}--\eqref{eq:sr_commit} materialize temporary \texttt{FP32} $D_{\mathrm{out}}\times D_{\mathrm{in}}$ tensors. Our Triton backend uses one \texttt{BF16} unpack kernel (\texttt{\_unpack\_zq\_to\_bf16\_kernel}) plus up to three $64\times 64$-tiled update kernels directly on \texttt{BF16} $G_{W,\mathrm{raw}}$:
+\begin{enumerate}
+  \item \textbf{Pass 1 (Tile statistics \& scale gradient):} Accumulates row/column sums of $(|\alpha|\odot G_{W,\mathrm{raw}})^2$ into \texttt{FP32} without storing an \texttt{FP32} $G_W$ matrix, alongside $g_{\alpha,i}$ from \eqref{eq:bwd_alpha}. Host-scalar rescaling applies per-layer clip ratios squared prior to adding $\epsilon_1$ so variance EMAs match PyTorch algebraically.
+  \item \textbf{Pass 2 (RMS reduction, when $d_{\mathrm{clip}}$ is active):} Computes per-row $\sum_j D_{t,ij}^2$ in registers via atomic reduction without allocating a normalized $D_t$ buffer.
+  \item \textbf{Pass 3 (Precondition, round, and pack):} Reconstructs $\hat{V}_t$ in registers, applies clipped updates with either deterministic RNE (\texttt{libdevice.rint}) or Philox RNG (\texttt{tl.rand}), and writes \texttt{int8} $Z_q^{(t)}$ in place.
+\end{enumerate}
+
+\paragraph{1,000-step Triton vs.\ PyTorch numerical agreement.}
+Across $1{,}000$ synthetic steps on a $512\times 512$ layer ($Z_{\max}=1.5$), deterministic Triton matches eager PyTorch in \texttt{FP32} row/column accumulators to $\max|\Delta r| = 9.09\times 10^{-13}$ and $\max|\Delta c| = 9.09\times 10^{-13}$, with $99.895\%$ exact \texttt{int8} code agreement ($\max|\Delta z_q| = 2$, $0.105\%$ entries differing starting at a half-integer tie on step $9$), $99.9996\%$ identical decoded ternary weights ($4\times 10^{-6}$ fraction differing), and identical final saturation ($0.00798$). Under stochastic rounding (where Triton \texttt{tl.rand} and PyTorch \texttt{torch.rand} use independent Philox streams), factors still match to $1.36\times 10^{-12}$ with matching saturation ($0.00787$ vs.\ $0.00799$).
+
+Every model and baseline runs with PyTorch block gradient checkpointing~\cite{chen2016training} enabled. Optional \texttt{INT8} checkpoint compression hooks intermediate Transformer block outputs $H \in \mathbb{R}^{B \times L \times d}$ via \textbf{per-token} (\texttt{dim=-1}) symmetric scaling, storing $s = \max_k |H_{\dots,k}| / 127$ in \texttt{BF16} and $Q = \operatorname{round}(H / s) \in [-127, 127]$ in \texttt{int8}.
+
+\subsection{Bounded Extension: Native 2:4 Semi-Structured Ternary Training}
+To evaluate Ampere $2{:}4$ sparsity~\cite{mishra2021accelerating,zhou2021learning}, an optional mask keeps at most two nonzeros per contiguous $4$-weight group along $D_{\mathrm{in}}$: only weights that both rank in the top-$2$ by $|z_q|$ within their $4$-group \emph{and} satisfy $|z_q| > \tau$ remain active as $\pm 1$, setting all other entries in the group to $0$ during forward/backward passes while updating the underlying $Z_q$ buffer normally.
+Each $4$-group thus realizes $N = \binom{4}{0}2^0 + \binom{4}{1}2^1 + \binom{4}{2}2^2 = 1 + 8 + 24 = 33$ valid ternary states. Because $33^3 = 35{,}937 < 2^{16}$, our base-$33$ encoder (\texttt{pack\_sparse24\_ternary}) packs three $4$-groups ($12$ parameters) into a single \texttt{uint16} codeword ($16/12 = 1.3333\,\mathrm{bpw} = 0.1667\,\mathrm{B/p}$ weight payload on disk; $5.309\,\mathrm{MiB}$ on \texttt{medium} and $13.863\,\mathrm{MiB}$ on \texttt{large} including \texttt{FP32} $\alpha$). At PyTorch GPU runtime, however, \texttt{SparseSemiStructuredTensor} must materialize uncompressed \texttt{BF16} nonzeros plus $2$-bit masks ($1.125\,\mathrm{B/p}$), and conversion cost is paid once on checkpoint load and amortized over steady-state requests.
+
+%======================================================================
+\section{Experimental Setup}
+\label{sec:setup}
+%======================================================================
+
+\paragraph{Dataset and full-split evaluation.}
+All runs train from scratch on \texttt{enwik8}~\cite{mahoney2011large} ($90\mathrm{M}$ train / $5\mathrm{M}$ validation / $5\mathrm{M}$ test bytes, $L=512$). Alongside standard $64 \times 8 = 512$ strided validation batches ($262{,}144$ tokens), every Tier-2 comparison and primary ablation is evaluated on a deterministic non-overlapping \textbf{full-split pass} over $4{,}999{,}680$ validation and test tokens (validation BPC is never selected using the test split).
+
+\paragraph{Architecture, software stack, and baselines.}
+We train Pre-Norm \texttt{BF16} decoder-only GPT models with \texttt{RMSNorm}~\cite{zhang2019root}, \texttt{RoPE}~\cite{su2024roformer}, \texttt{SwiGLU}~\cite{shazeer2020glu}, and PyTorch SDPA~\cite{dao2022flashattention} across \texttt{small} ($6\mathrm{L}$, $d=256$, $14.16\mathrm{M}$ linear params), \texttt{medium} ($8\mathrm{L}$, $d=512$, $32.11\mathrm{M}$), and \texttt{large} ($12\mathrm{L}$, $d=768$, $84.93\mathrm{M}$). All runs enable block gradient checkpointing (\texttt{grad\_checkpoint=True}) on a single NVIDIA RTX A2000 $8\mathrm{GB}$ Laptop GPU using Python $3.12.16$, PyTorch $2.13.0$+cu130, and Triton $3.7.1$. Alongside \texttt{BF16+AdamW}, \texttt{Ternary+RMS8}, and LR-swept \texttt{BF16+Adafactor+SR} ($\eta \in \{4\mathrm{e}{-4}, 8\mathrm{e}{-4}, 1\mathrm{e}{-3}, 2\mathrm{e}{-3}, 3\mathrm{e}{-3}, 5\mathrm{e}{-3}\}$), we add two diagnostic isolation controls at identical schedule: \texttt{FP32+Adafactor} ($4.0123\,\mathrm{B/p}$, removing \texttt{BF16} stochastic rounding) and \texttt{Int8-FixedPoint} ($1.0324\,\mathrm{B/p}$, decoding continuous $w = z_q\delta_z$ without ternarization). Interleaved systems timings rotate all methods round-robin across $5$ cycles ($3$ timed CUDA-event steps per block, $15$ samples total) to cancel thermal drift, paired with fresh-subprocess \texttt{nvidia-smi} NVML memory probes.
+
+\begin{table}[t]
+  \centering
+  \caption{Hyperparameters across scales ($B=8, L=512$, $125$-step warmup, cosine decay to $10\%$ peak LR, residual-depth init, \texttt{grad\_checkpoint=True}). \texttt{AdamW} uses $\beta=(0.9, 0.95)$, global clip $1.0$, and matrix weight decay $0.01$; \texttt{Adafactor} modes use $\beta_2=0.95$, per-layer clip $1.0$, $d_{\mathrm{clip}}=1.0$.}
+  \label{tab:hyperparams}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    Scale & Geometry ($\mathrm{L}/d/\mathrm{H}$) & Linear Params & Peak LR ($\eta$) & Seeds / Horizon \\
+    \midrule
+    \texttt{small} & $6 / 256 / 8$ & $14.16\mathrm{M}$ & $1\times 10^{-3}$ (\texttt{AdamW}), $0.03$ (\texttt{Ternary}) & $s=42$ (diagnostic $2.5\mathrm{k}$ \& $10\mathrm{k}$) \\
+    \texttt{medium} & $8 / 512 / 8$ & $32.11\mathrm{M}$ & $8\times 10^{-4}$ (\texttt{AdamW}), $4\times 10^{-4}$ (\texttt{BF16/FP32+AF}), $0.03$ (\texttt{int8}) & $5$ seeds (\texttt{U1B}/\texttt{AdamW}/\texttt{RMS8}); $3$ seeds (\texttt{BF16+AF}/RNE) \\
+    \texttt{large} & $12 / 768 / 12$ & $84.93\mathrm{M}$ & $4\times 10^{-4}$ (\texttt{AdamW}), $0.03$ (\texttt{Ternary}) & $s=42$ (diagnostic $2.5\mathrm{k}$) \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+%======================================================================
+\section{Results}
+\label{sec:results}
+%======================================================================
+
+\subsection{Main Multi-Seed Comparison and Causal Isolation Controls}
+Table~\ref{tab:main_results} summarizes our primary comparison on \texttt{medium} ($32.11\mathrm{M}$ linear params, $2{,}500$ steps = $10.24\mathrm{M}$ tokens), with complete per-seed values, strided-vs-full paired differences, Welch tests, bootstrap $95\%$ CIs, and Holm--Bonferroni adjusted $p$-values reported in Appendix~\ref{app:stats}. Across $5$ seeds ($\{42, 0, 1, 2, 3\}$), \texttt{Unified-1B+Triton} achieves $1.7342 \pm 0.0068$ strided validation BPC ($1.7179 \pm 0.0074$ test), significantly outperforming \texttt{BF16+AdamW} ($1.8956 \pm 0.0303$, $-0.1614$ BPC, Holm paired $p = 2.58\times 10^{-4}$, Welch $p = 3.58\times 10^{-4}$) and \texttt{Ternary+RMS8} ($1.7555 \pm 0.0163$, $-0.0213$ BPC, Holm paired $p = 0.0302$, Welch $p = 0.0399$) at $53.8\%$--$91.4\%$ lower linear persistent state and $1.87\times$ faster wall clock than \texttt{Ternary+RMS8}.
+
+Crucially, the LR sweep for \texttt{BF16+Adafactor+SR} across $\{4\mathrm{e}{-4}, 8\mathrm{e}{-4}, 1\mathrm{e}{-3}, 2\mathrm{e}{-3}, 3\mathrm{e}{-3}, 5\mathrm{e}{-3}\}$ (Table~\ref{tab:app_sweep}) shows monotonic degradation above $4\times 10^{-4}$ ($1.9352 \to 2.8350$ full val), confirming that $\eta = 4\times 10^{-4}$ was not under-tuned. Across $3$ seeds ($\{42, 0, 1\}$), tuned \texttt{BF16+Adafactor+SR} reaches $1.9241 \pm 0.0045$ strided ($1.9389$ full val), which \texttt{Unified-1B+Triton} beats by $-0.1934$ BPC (Holm paired $p = 2.22\times 10^{-4}$).
+
+Table~\ref{tab:controls} and Figure~\ref{fig:dynamics}(a) isolate \emph{why} \texttt{Unified-1B} beats \texttt{BF16+Adafactor+SR} on seed $42$ using $4{,}999{,}680$-token full validation:
+\begin{enumerate}
+  \item \textbf{Effect of \texttt{BF16} stochastic rounding (\texttt{FP32+Adafactor}):} Eliminating \texttt{BF16} rounding loss drops full validation BPC by $-0.0610$ BPC ($1.9352 \to 1.8742$; strided $1.9198 \to 1.8564$), explaining roughly one-third of \texttt{BF16+Adafactor+SR}'s deficit and matching \texttt{BF16+AdamW} on seed $42$ ($1.8596$). Yet ternary \texttt{Unified-1B+Triton} ($1.7397$ strided / $1.7580$ full) still outperforms \texttt{FP32+Adafactor} by $-0.1162$ full BPC using $3.89\times$ less linear state ($1.0324$ vs.\ $4.0123\,\mathrm{B/p}$).
+  \item \textbf{Effect of ternarization (\texttt{Int8-FixedPoint}):} Decoding the exact same $1.0324\,\mathrm{B/p}$ \texttt{int8} buffer continuously ($w = z_q\delta_z$, $\eta=0.03$, \texttt{Adafactor+SR}, identical initialization and $\alpha$) degrades full validation BPC by $+0.1707$ BPC ($1.7580 \to 1.9287$; strided $1.9163$). Thus \emph{ternarization into $\{-1, 0, +1\}$}---not merely \texttt{int8} fixed-point step resolution or \texttt{Adafactor} scaling---accounts for \texttt{Unified-1B}'s early-training accuracy lead.
+\end{enumerate}
+
+\begin{table}[t]
+  \centering
+  \caption{Controlled \texttt{medium} comparison ($32.11\mathrm{M}$ linear params, $2{,}500$ steps, $B=8, L=512$, \texttt{grad\_checkpoint=True}). Sample sizes per method are noted explicitly; full-split breakdown appears in Appendix~\ref{app:stats}.}
+  \label{tab:main_results}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Method (Seeds) & Lin.\ $\mathrm{B/p}$ & Strided Val & Test BPC & Full Val (subset) & Alloc ($\mathrm{MiB}$) & Time ($\mathrm{s}$) \\
+    \midrule
+    \texttt{BF16+AdamW} ($n=5$) & $12.0000$ & $1.8956 \pm 0.0303$ & $1.8763 \pm 0.0196$ & $1.9463 / 1.9350$ (s2/s3) & $670.2$ & $534.3$ \\
+    \texttt{BF16+Adafactor+SR} ($4\mathrm{e}{-4}$, $n=3$) & $2.0123$ & $1.9241 \pm 0.0045$ & $1.9012 \pm 0.0030$ & $1.9389$ ($n=3$ mean) & $331.7$ & $653.8$ \\
+    \texttt{Ternary+RMS8} ($n=5$) & $2.2357$ & $1.7555 \pm 0.0163$ & $1.7432 \pm 0.0203$ & --- & $416.1$ & $1075.7$ \\
+    \textbf{\texttt{Unified-1B+Triton} ($n=5$)} & \textbf{1.0324} & $\mathbf{1.7342 \pm 0.0068}$ & $\mathbf{1.7179 \pm 0.0074}$ & $1.7564$ ($3\mathrm{s}$ mean) & \textbf{270.3} & $574.4$ \\
+    \texttt{Unified-1B+Triton+INT8-Ckpt} ($n=1$) & \textbf{1.0324} & $1.7410$ & $1.7256$ & --- & \textbf{217.6} & $595.5$ \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \caption{Single-seed ($s=42$) causal isolation and rounding/scale controls on \texttt{medium} ($2{,}500$ steps, $4{,}999{,}680$-token full-split validation and test).}
+  \label{tab:controls}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Variant (seed $42$) & Lin.\ $\mathrm{B/p}$ & Strided Val & Full Val & Test BPC & Full Test & Final Flip / Sat \\
+    \midrule
+    \texttt{BF16+Adafactor+SR} ($\eta=4\mathrm{e}{-4}$) & $2.0123$ & $1.9198$ & $1.9352$ & $1.8979$ & $1.9169$ & --- / $0.000$ \\
+    \texttt{FP32+Adafactor} ($\eta=4\mathrm{e}{-4}$, no SR) & $4.0123$ & $1.8564$ & $1.8742$ & $1.8475$ & $1.8613$ & --- / $0.000$ \\
+    \texttt{Int8-FixedPoint} ($w=z_q\delta_z$, no ternarization) & $1.0324$ & $1.9163$ & $1.9287$ & $1.8944$ & $1.9153$ & $0.00112$ / $0.00922$ \\
+    \midrule
+    \texttt{Unified-1B+Triton} (SR, $Z_{\max}=1.5$) & $1.0324$ & $1.7397$ & $1.7580$ & $1.7245$ & $1.7323$ & $0.00146$ / $0.00954$ \\
+    \texttt{Unified-1B+Triton} + Frozen $\alpha$ & $1.0324$ & $1.7438$ & $1.7630$ & $1.7316$ & $1.7379$ & $0.00157$ / $0.00958$ \\
+    \texttt{Unified-1B+Triton} + Deterministic RNE$^\dagger$ & $1.0324$ & \textbf{1.7206} & \textbf{1.7390} & \textbf{1.7020} & \textbf{1.7074} & $0.00032$ / $0.00985$ \\
+    \texttt{Unified-1B} (eager, $Z_{\max}=1.5$) & $1.0324$ & $1.7305$ & --- & $1.7112$ & --- & $0.00144$ / --- \\
+    \texttt{Unified-1B} (eager, $Z_{\max}=2.0$) & $1.0324$ & $1.7512$ & --- & $1.7314$ & --- & $0.00130$ / --- \\
+    \bottomrule
+  \end{tabular}%
+  }
+  \par\smallskip\raggedright\footnotesize
+  $^\dagger$Across $3$ paired seeds ($\{42, 2, 3\}$, Table~\ref{tab:app_sr_rne}), deterministic RNE averages $1.7234$ strided / $1.7413$ full val vs.\ $1.7396$ / $1.7564$ for SR (bootstrap $95\%$ CI $[+0.0065, +0.0197]$ full val, $4.2\times$ lower flip rate $0.00034$ vs.\ $0.00145$).
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_training_dynamics.pdf}
+  \caption{\textbf{(a)} Validation trajectories on \texttt{medium} ($32.1\mathrm{M}$ linear params, $2{,}500$ steps, $B=8, L=512$): neither \texttt{FP32+Adafactor} ($1.8564$) nor \texttt{Int8-FixedPoint} ($1.9163$) matches ternary \texttt{Unified-1B} ($1.7342$ $5$-seed mean $\pm$ std). \textbf{(b)} On \texttt{small} ($14.2\mathrm{M}$) over $10{,}000$ steps ($40.96\mathrm{M}$ tokens), \texttt{Unified-1B+Triton} ($1.5616$) approaches \texttt{BF16+AdamW} ($1.5512$), while heuristic stabilizers stall or thrash (Appendix~\ref{app:ablations}).}
+  \label{fig:dynamics}
+\end{figure}
+
+\subsection{Diagnostic Width Scaling and 10k-Step Horizon}
+Table~\ref{tab:scaling} and Figure~\ref{fig:scaling} report single-seed ($s=42$) diagnostic scaling from $14.16\mathrm{M}$ to $84.93\mathrm{M}$ linear parameters ($2{,}500$ steps) and over $10{,}000$ steps ($40.96\mathrm{M}$ tokens on \texttt{small}).
+At $2{,}500$ steps on seed $42$, \texttt{Unified-1B+Triton} lowers validation BPC on \texttt{small} ($1.8324$ vs.\ $1.9447$) and \texttt{large} ($1.6801$ vs.\ tuned $1.7714$ \texttt{BF16+AdamW} at $\eta=4\times 10^{-4}$), cutting \texttt{large} peak allocated VRAM by $72.8\%$ without \texttt{INT8} checkpointing ($451.3$ vs.\ $1661.3\,\mathrm{MiB}$) and $78.6\%$ with \texttt{INT8} checkpointing ($356.0\,\mathrm{MiB}$, $1.6849$ BPC). Because rank-$1$ factor overhead shrinks as $1/d$, linear persistent state reaches $1.0217\,\mathrm{B/p}$ ($\mathrm{TIMR}_{\mathrm{lin}}(\mathcal{I}_{\mathrm{BF16}}) = 0.511\times$) on \texttt{large}.
+
+Over $10{,}000$ steps on \texttt{small} ($s=42$, Figure~\ref{fig:dynamics}(b)), \texttt{Unified-1B+Triton} reaches $1.5616$ strided / $1.5795$ full validation BPC in $1320.5\,\mathrm{s}$ ($185.4\,\mathrm{MiB}$ alloc), approaching single-seed \texttt{BF16+AdamW} ($1.5512$ strided val, $+0.0104$ BPC) and \texttt{Ternary+RMS8} ($1.5575$). Because these $10\mathrm{k}$ and \texttt{large} runs use $n=1$ seed, they establish qualitative scaling and horizon trends rather than multi-seed equivalence.
+
+\begin{table}[t]
+  \centering
+  \caption{Diagnostic single-seed ($s=42$) width scaling ($2{,}500$ steps) and $10{,}000$-step horizon (\texttt{small}). All runs use \texttt{grad\_checkpoint=True}.}
+  \label{tab:scaling}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}llccccc@{}}
+    \toprule
+    Scale / Horizon & Method & Lin.\ $\mathrm{B/p}$ & Val BPC & Test BPC & Alloc ($\mathrm{MiB}$) & Time ($\mathrm{s}$) \\
+    \midrule
+    \texttt{small} ($14.2\mathrm{M}$, $2.5\mathrm{k}$) & \texttt{BF16+AdamW} & $12.0000$ & $1.9447$ & $1.9228$ & $349.3$ & $292.0$ \\
+    \texttt{small} ($14.2\mathrm{M}$, $2.5\mathrm{k}$) & \texttt{Ternary+RMS8} & $2.2426$ & $1.9343$ & $1.9154$ & $286.5$ & $515.9$ \\
+    \texttt{small} ($14.2\mathrm{M}$, $2.5\mathrm{k}$) & \textbf{\texttt{Unified-1B+Triton}} & \textbf{1.0435} & \textbf{1.8324} ($1.8495^\dagger$) & \textbf{1.8214} ($1.8323^\dagger$) & \textbf{185.4} & $334.1$ \\
+    \midrule
+    \texttt{large} ($84.9\mathrm{M}$, $2.5\mathrm{k}$) & \texttt{BF16+AdamW} ($\eta=4\mathrm{e}{-4}$) & $12.0000$ & $1.7714$ & $1.7651$ & $1661.3$ & --- \\
+    \texttt{large} ($84.9\mathrm{M}$, $2.5\mathrm{k}$) & \texttt{Ternary+RMS8} & $2.2291$ & $1.7030$ & $1.6928$ & $754.8$ & $1943.4$ \\
+    \texttt{large} ($84.9\mathrm{M}$, $2.5\mathrm{k}$) & \textbf{\texttt{Unified-1B+Triton}} & \textbf{1.0217} & \textbf{1.6801} ($1.7015^\dagger$) & \textbf{1.6674} ($1.6721^\dagger$) & $451.3$ & $1173.3$ \\
+    \texttt{large} ($84.9\mathrm{M}$, $2.5\mathrm{k}$) & \texttt{Unified-1B+Triton+INT8} & \textbf{1.0217} & $1.6849$ & $1.6719$ & \textbf{356.0} & $1190.1$ \\
+    \midrule
+    \texttt{small} ($14.2\mathrm{M}$, $10\mathrm{k}$) & \texttt{BF16+AdamW} & $12.0000$ & \textbf{1.5512} & \textbf{1.5375} & $349.3$ & $1166.6$ \\
+    \texttt{small} ($14.2\mathrm{M}$, $10\mathrm{k}$) & \texttt{Ternary+RMS8} & $2.2426$ & $1.5575$ & $1.5438$ & $282.0$ & $2238.4$ \\
+    \texttt{small} ($14.2\mathrm{M}$, $10\mathrm{k}$) & \texttt{Unified-1B} (eager) & \textbf{1.0435} & $1.5567$ & $1.5420$ & $266.3$ & $1925.7$ \\
+    \texttt{small} ($14.2\mathrm{M}$, $10\mathrm{k}$) & \textbf{\texttt{Unified-1B+Triton}} & \textbf{1.0435} & $1.5616$ ($1.5795^\dagger$) & $1.5448$ ($1.5471^\dagger$) & \textbf{185.4} & $1320.5$ \\
+    \bottomrule
+  \end{tabular}%
+  }
+  \par\smallskip\raggedright\footnotesize
+  $^\dagger$Full $4{,}999{,}680$-token non-overlapping evaluation. On \texttt{large}, an earlier default-config \texttt{BF16+AdamW} run reached $1.7775$ val ($1663.6\,\mathrm{MiB}$, $1084.6\,\mathrm{s}$).
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_width_scaling.pdf}
+  \caption{Diagnostic single-seed ($s=42$) width scaling from $14.2\mathrm{M}$ to $84.9\mathrm{M}$ ($2{,}500$ steps, \texttt{medium} shows $5$-seed mean). For reference we include \texttt{BF16+8bit Adam}~\cite{dettmers2022eightbit}. \texttt{Unified-1B+Triton+INT8-Ckpt} reaches $1.6849$ BPC on \texttt{large} in $356.0\,\mathrm{MiB}$ ($4.67\times$ lower peak alloc than \texttt{BF16+AdamW}).}
+  \label{fig:scaling}
+\end{figure}
+
+\subsection{Interleaved Systems Audit and Phase Decomposition}
+Table~\ref{tab:systems} and Figure~\ref{fig:systems} present our thermal-balanced round-robin timing audit alongside peak allocator and fresh-subprocess NVML process memory (every method uses \texttt{grad\_checkpoint=True}). Removing ordering/thermal drift eliminates the non-monotonic $B=16$ anomaly: \texttt{Unified-1B} in Triton runs consistently at $1.051\times$--$1.113\times$ \texttt{BF16+AdamW} step latency ($B \in \{4, 8, 16, 32\}$), while cutting NVML process RAM by $62.8\%$ at $B=4$ ($300$ vs.\ $806\,\mathrm{MiB}$), $51.3\%$ at $B=8$ ($466$ vs.\ $956\,\mathrm{MiB}$), and $29.3\%$ at $B=32$ ($1214$ vs.\ $1716\,\mathrm{MiB}$). Note that context and workspace allocations leave a $\approx 140\,\mathrm{MiB}$ floor between PyTorch allocated tensors and NVML process RSS across all runs.
+
+Adding per-token \texttt{INT8} boundary checkpoint compression runs at $1.076\times$--$1.165\times$ step latency while pushing NVML reductions to $58.0\%$ at $B=8$ ($402\,\mathrm{MiB}$) and $45.3\%$ at $B=32$ ($938\,\mathrm{MiB}$; activation-checkpoint delta drops from $+344.6$ to $+107.9\,\mathrm{MiB}$). On phase timing at $B=8$, \texttt{Unified-1B+Triton} spends $65.56\,\mathrm{ms}$ in forward (vs.\ $57.77\,\mathrm{ms}$ for \texttt{BF16+AdamW}, due to \texttt{int8->bf16} unpacking) and $216.53\,\mathrm{ms}$ in backward+hook (vs.\ $177.19\,\mathrm{ms}$), while reducing post-backward optimizer step time from $18.17\,\mathrm{ms}$ (\texttt{BF16+AdamW}) to $0.62\,\mathrm{ms}$. Single-seed \texttt{INT8} checkpoint compression incurs a modest accuracy cost ($1.7410$ vs.\ $1.7231$ \texttt{s42} / $1.7342$ $5$-seed mean on \texttt{medium}; $1.6849$ vs.\ $1.6801$ on \texttt{large}) while remaining well ahead of \texttt{BF16} baselines.
+
+\begin{table}[t]
+  \centering
+  \caption{Interleaved systems audit on \texttt{medium} ($32.11\mathrm{M}$ linear, $L=512$, \texttt{grad\_checkpoint=True} for all baselines). Step latencies report $5$-round round-robin medians $\pm$ IQR ($15$ samples/config); NVML is fresh-subprocess \texttt{nvidia-smi} RSS.}
+  \label{tab:systems}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}llrrrrr@{}}
+    \toprule
+    Batch & Method & Interleaved $\mathrm{ms}$ (Med $\pm$ IQR) & Ratio & Alloc ($\mathrm{MiB}$) & Resv ($\mathrm{MiB}$) & NVML ($\mathrm{MiB}$) \\
+    \midrule
+    $B=4$ & \texttt{BF16+AdamW} & $121.94 \pm 1.93$ & $1.000\times$ & $650.45$ & $796.0$ & $806$ \\
+     & \texttt{BF16+Adafactor+SR} & $155.65 \pm 2.63$ & $1.276\times$ & $226.90$ & $262.0$ & $372$ \\
+     & \texttt{Unified-1B+Triton} & $128.10 \pm 3.74$ & $1.051\times$ & $160.64$ & $206.0$ & $300$ \\
+     & \texttt{Unified-1B+Triton+INT8} & $131.17 \pm 1.43$ & $1.076\times$ & \textbf{134.18} & \textbf{158.0} & \textbf{270} \\
+    \midrule
+    $B=8$ & \texttt{BF16+AdamW} & $207.11 \pm 1.62$ & $1.000\times$ & $675.38$ & $796.0$ & $956$ \\
+     & \texttt{BF16+Adafactor+SR} & $245.61 \pm 2.27$ & $1.186\times$ & $330.26$ & $406.0$ & $512$ \\
+     & \texttt{Unified-1B+Triton} & $225.36 \pm 1.54$ & $1.088\times$ & $270.00$ & $346.0$ & $466$ \\
+     & \texttt{Unified-1B+Triton+INT8} & $232.58 \pm 2.13$ & $1.123\times$ & \textbf{218.08} & \textbf{272.0} & \textbf{402} \\
+    \midrule
+    $B=16$ & \texttt{BF16+AdamW} & $388.36 \pm 1.69$ & $1.000\times$ & $842.81$ & $1050.0$ & $1170$ \\
+     & \texttt{BF16+Adafactor+SR} & $435.95 \pm 2.62$ & $1.123\times$ & $540.98$ & $644.0$ & $740$ \\
+     & \texttt{Unified-1B+Triton} & $432.34 \pm 3.03$ & $1.113\times$ & $484.22$ & $596.0$ & $728$ \\
+     & \texttt{Unified-1B+Triton+INT8} & $445.97 \pm 2.54$ & $1.148\times$ & \textbf{380.37} & \textbf{458.0} & \textbf{570} \\
+    \midrule
+    $B=32$ & \texttt{BF16+AdamW} & $942.68 \pm 157.65$ & $1.000\times$ & $1283.00$ & $1686.0$ & $1716$ \\
+     & \texttt{BF16+Adafactor+SR} & $1030.24 \pm 213.76$ & $1.093\times$ & $959.91$ & $1142.0$ & $1234$ \\
+     & \texttt{Unified-1B+Triton} & $1025.54 \pm 238.50$ & $1.088\times$ & $916.65$ & $1120.0$ & $1214$ \\
+     & \texttt{Unified-1B+Triton+INT8} & $1098.30 \pm 222.07$ & $1.165\times$ & \textbf{708.97} & \textbf{816.0} & \textbf{938} \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_vram_speed_pareto.pdf}
+  \caption{Systems audit on \texttt{medium} ($32.11\mathrm{M}$ linear params, $L=512$, \texttt{grad\_checkpoint=True}). \textbf{(a)} Peak PyTorch allocated VRAM across micro-batch sizes; \texttt{INT8} checkpointing reduces NVML process RSS by $45\%$--$58\%$. \textbf{(b)} Interleaved $5$-round step-time ratios vs.\ \texttt{BF16+AdamW} ($1.051\times$--$1.113\times$ without and $1.076\times$--$1.165\times$ with \texttt{INT8} checkpointing).}
+  \label{fig:systems}
+\end{figure}
+
+\subsection{Negative Stabilization Alternatives}
+Several stabilization alternatives, including Newton--Schulz orthogonalization~\cite{jordan2024muon} ($5$ steps), residual orthogonalization, hysteresis flip-braking, residual sign-gating, and adaptive auto-flip controllers, were tested but consistently degraded convergence or collapsed flip rates. Complete quantitative results and failure mechanisms are reported in Appendix~\ref{app:ablations}.
+
+\subsection{Bounded Extension: Native 2:4 Structured Ternary Deployment Audit}
+\label{sec:sparse24}
+Native $2{:}4$ masked training inside \texttt{Unified-1B} converges end-to-end but shows no inference speedup on our consumer GPU and incurs a quality capacity tax (Table~\ref{tab:sparse24}, Figure~\ref{fig:sparse24}). Comparing apples-to-apples in Triton on \texttt{small} ($10{,}000$ steps, $s=42$), $2{:}4$ \texttt{Sparse-ED} reaches $1.6977$ val BPC vs.\ $1.5616$ dense \texttt{Unified-1B+Triton} ($+0.1361$ BPC tax at matched $187.5$ vs.\ $185.4\,\mathrm{MiB}$ and $1332.1$ vs.\ $1320.5\,\mathrm{s}$); on \texttt{medium} ($2{,}500$ steps), it reaches $1.9800$ vs.\ $1.7342$ ($5$-seed mean).
+
+On RTX A2000 inference audit ($5$-trial continuous medians), base-$33$ packed $2{:}4$ weights shrink disk storage to $5.104\,\mathrm{MiB}$ ($5.309\,\mathrm{MiB}$ w/ $\alpha$) on \texttt{medium} and $13.500\,\mathrm{MiB}$ ($13.863\,\mathrm{MiB}$ w/ $\alpha$) on \texttt{large}, yet PyTorch \texttt{SparseSemiStructuredTensor} runtime storage unpacks to $34.453\,\mathrm{MiB}$ and $91.125\,\mathrm{MiB}$ ($1.125\,\mathrm{B/p}$). At $B=1, L=512$, \texttt{cuSPARSELt} kernel overhead is $8.66\times$ slower on \texttt{medium} ($49.69$ vs.\ $5.74\,\mathrm{ms}$) and $9.07\times$ on \texttt{large}; even at $B=8$, $5$-trial continuous medians remain slower than dense \texttt{BF16} ($79.14 \pm 10.99$ vs.\ $59.03\,\mathrm{ms}$ on \texttt{medium}, $1.341\times$; $132.80 \pm 8.22$ vs.\ $122.48\,\mathrm{ms}$ on \texttt{large}, $1.084\times$), despite one-time load conversion ($48.47$ / $76.91\,\mathrm{ms}$) being amortizable across inference requests.
+
+\begin{table}[t]
+  \centering
+  \caption{Dense \texttt{BF16}, Dense Ternary ($5$-trit/B), and $2{:}4$ Semi-Structured Ternary deployment audit ($L=512$). Disk values list linear weight payload (plus total w/ $\alpha$ for $2{:}4$); latency reports $5$-trial continuous medians $\pm$ IQR.}
+  \label{tab:sparse24}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}llccccc@{}}
+    \toprule
+    Scale & Representation & Disk ($\mathrm{MiB}$) & Runtime ($\mathrm{MiB}$) & Load Conv ($\mathrm{ms}$) & $B=1$ Fwd ($\mathrm{ms}$) & $B=8$ Fwd ($\mathrm{ms}$) \\
+    \midrule
+    \texttt{medium} & Dense \texttt{BF16} & $61.250$ & $61.250$ & --- & $5.74 \pm 0.12$ & $59.03 \pm 1.12$ \\
+     & Dense Ternary ($5$-trit/B) & $6.125$ & --- & --- & $9.20 \pm 0.25$ & $65.24 \pm 1.26$ \\
+     & $2{:}4$ Sparse Ternary & \textbf{5.104} ($5.309$ w/ $\alpha$) & $34.453$ & $48.47$ & $49.69 \pm 15.50$ & $79.14 \pm 10.99$ \\
+    \midrule
+    \texttt{large} & Dense \texttt{BF16} & $162.000$ & $162.000$ & --- & $12.39 \pm 0.31$ & $122.48 \pm 0.00$ \\
+     & Dense Ternary ($5$-trit/B) & $16.200$ & --- & --- & $17.82 \pm 0.94$ & $141.12 \pm 3.60$ \\
+     & $2{:}4$ Sparse Ternary & \textbf{13.500} ($13.863$ w/ $\alpha$) & $91.125$ & $76.91$ & $112.33 \pm 8.23$ & $132.80 \pm 8.22$ \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_sparse24_inference.pdf}
+  \caption{Deployment audit of $2{:}4$ semi-structured ternary networks ($L=512$). \textbf{(a)} Honest $5$-trial continuous forward medians ($\pm$ IQR) show no $2{:}4$ speedup over dense \texttt{BF16} on the RTX A2000 GPU. \textbf{(b)} Base-$33$ packed disk checkpoint ($5.1$ / $13.5\,\mathrm{MiB}$, $1.333\,\mathrm{bpw}$) vs.\ unpacked \texttt{BF16} PyTorch runtime allocation ($34.5$ / $91.1\,\mathrm{MiB}$, $1.125\,\mathrm{B/p}$).}
+  \label{fig:sparse24}
+\end{figure}
+
+%======================================================================
+\section{Limitations}
+\label{sec:limitations}
+%======================================================================
+
+\begin{enumerate}
+  \item \textbf{Token horizon and single-seed scaling runs:} Multi-seed significance is established at $2{,}500$ steps ($10.24\mathrm{M}$ tokens, $0.32$ tokens/param) on \texttt{medium}, whereas \texttt{small} ($10\mathrm{k}$ steps) and \texttt{large} ($84.9\mathrm{M}$) are single-seed ($s=42$) diagnostics. Multi-billion-token BPE pretraining behavior remains to be tested.
+  \item \textbf{Vocabularies and gradient accumulation:} At $32\mathrm{k}$+ vocabularies with untied \texttt{AdamW} embeddings, embedding states account for $43\%$--$91\%$ of total persistent memory. Additionally, consuming gradients in backward hooks avoids gradient tensor allocation at the cost of disabling multi-microbatch accumulation unless hooks are deferred (\texttt{fused\_update=False}).
+  \item \textbf{Checkpointing and $2{:}4$ deployment gaps:} Per-token \texttt{INT8} boundary checkpointing trades a small single-seed BPC delta ($+0.005$--$+0.018$) and $+2.2\%$--$+7.1\%$ step time for up to $45\%$ NVML reduction at $B=32$, and current \texttt{cuSPARSELt} kernels yield no $8\mathrm{GB}$ GPU inference speedup.
+\end{enumerate}
+
+%======================================================================
+\section{Discussion}
+\label{sec:discussion}
+%======================================================================
+
+Our Tier-2 causal isolation controls clarify two questions raised by latent-free ternary pretraining:
+\begin{enumerate}
+  \item \textbf{Why does \texttt{Unified-1B} outperform continuous low-memory baselines in early pretraining?} \texttt{FP32+Adafactor} recovers only $0.061$ of \texttt{BF16+Adafactor+SR}'s $0.177$ full-BPC deficit vs.\ \texttt{Unified-1B}, while continuous \texttt{Int8-FixedPoint} loses $0.171$ full BPC despite sharing identical $1.03\,\mathrm{B/p}$ buffers, initialization, $\eta=0.03$, and \texttt{Adafactor} scaling. Discrete ternary forward/backward projections ($w \in \{-1, 0, +1\}$) combined with bounded error diffusion therefore act as a constructive early-training regularizer and step preconditioner rather than a mere precision artifact.
+  \item \textbf{Why does the lead narrow by $10{,}000$ steps, and what does this imply practically?} As continuous \texttt{BF16+AdamW} completes warmup and accumulates dense magnitude refinements over $41\mathrm{M}$ tokens ($2.9$ tokens/param on \texttt{small}), it matches or slightly edges ternary weights ($1.5512$ vs.\ $1.5616$ BPC). Practically, \texttt{Unified-1B} delivers its primary value as a persistent memory compressor---fitting ternary weights plus adaptive optimizer states into $1.02$--$1.04\,\mathrm{B/p}$ ($0.51\times$--$0.52\times$ \texttt{BF16} inference; $-91.4\%$ linear RAM vs.\ \texttt{AdamW}) at $1.05\times$--$1.11\times$ step latency---while leaving native $2{:}4$ hardware acceleration dependent on fused sub-$2$-bit GEMM kernels~\cite{wang2024bitnetcpp,wei2025tmac}.
+\end{enumerate}
+
+%======================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+%======================================================================
+
+\texttt{Unified-1B} packs discrete ternary weights and error-diffusion residuals into a single \texttt{int8} state updated by factored \texttt{Adafactor} second moments, reducing persistent linear training state to $1.0324\,\mathrm{B/p}$ ($-91.4\%$ vs.\ \texttt{BF16+AdamW} and $-53.8\%$ vs.\ \texttt{Ternary+RMS8}). Executed via multi-pass Triton kernels across $5$ seeds at $32.1\mathrm{M}$ linear parameters, it beats \texttt{BF16+AdamW}, tuned \texttt{BF16+Adafactor+SR}, \texttt{FP32+Adafactor}, \texttt{Int8-FixedPoint}, and \texttt{Ternary+RMS8} while tracking within $+0.010$ BPC of \texttt{BF16+AdamW} at $10{,}000$ steps on $14.2\mathrm{M}$, and cuts NVML process memory by $45\%$--$58\%$ when paired with \texttt{INT8} boundary checkpointing at $1.05\times$--$1.17\times$ interleaved step time.
+
+\appendix
+\section{Catalog of Negative Stabilization Heuristics}
+\label{app:ablations}
+
+We evaluated five candidate stabilization heuristics in eager PyTorch (seed $42$); all degraded convergence relative to plain \texttt{Unified-1B} (Table~\ref{tab:app_ablations}):
+\begin{itemize}
+  \item \textbf{Orthogonalized updates} ($5$-step quintic Newton--Schulz~\cite{jordan2024muon}): Rescaling update singular values injects high-amplitude noise across sub-threshold entries ($+0.2104$ val BPC on \texttt{medium}); residual projection (\texttt{Res-Ortho}) collapses to $2.9271$ BPC ($0.06186$ flip rate).
+  \item \textbf{Hysteresis flip-braking ($\Delta = 0.15$):} Clamping \texttt{z\_q\_new} inside the prior trit bin when $|u - w_{\mathrm{old}}| \le 0.5 + \Delta$ leads transiently to step $4{,}000$ ($1.6797$ BPC) but causes residual trapping across the widening threshold band: flip rate freezes completely to $0.00000$ from step $5{,}000$ onward, leaving final validation $0.0680$ BPC worse than plain \texttt{Unified-1B} ($1.6247$ vs.\ $1.5567$).
+  \item \textbf{Adaptive auto-flip and sign-gating:} Feedback LR control targeting flip band $[5\times 10^{-5}, 2.5\times 10^{-3}]$ throttles updates prematurely ($6\times 10^{-5}$ flips, $1.8532$ BPC), while asymmetric sign-gating ($\gamma = 0.3$) destabilizes boundary crossings (best val $2.0346$, final val $2.0604$, test $2.0795$, flip rate $0.03704$).
+\end{itemize}
+
+\begin{table}[t]
+  \centering
+  \caption{Negative heuristic ablations (all eager PyTorch, seed $42$). \texttt{Sign-Gate} reports best checkpoint val $2.0346$ (final step val $2.0604$).}
+  \label{tab:app_ablations}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Scale / Steps & Variant & Best Val BPC & Test BPC & Final Flip Rate & Alloc ($\mathrm{MiB}$) \\
+    \midrule
+    \texttt{medium} / $2.5\mathrm{k}$ & \texttt{Unified-1B} (eager baseline) & \textbf{1.7305} & \textbf{1.7112} & $0.00144$ & $378.5$ \\
+    \texttt{medium} / $2.5\mathrm{k}$ & Orthogonalized ternary ($5$-step NS) & $1.9409$ & $1.9198$ & $0.00079$ & $372.2$ \\
+    \texttt{medium} / $2.5\mathrm{k}$ & Residual-orthogonalized ternary & $2.9271$ & $2.9156$ & $0.06186$ & $378.1$ \\
+    \midrule
+    \texttt{small} / $10\mathrm{k}$ & \texttt{Unified-1B} (eager baseline) & \textbf{1.5567} & \textbf{1.5420} & $0.00144$ & $266.3$ \\
+    \texttt{small} / $10\mathrm{k}$ & Hysteresis ($\Delta = 0.15$, freezes at $5\mathrm{k}$) & $1.6247$ & $1.6073$ & $0.00000$ & $270.5$ \\
+    \texttt{small} / $10\mathrm{k}$ & Auto-flip controller ($[5\mathrm{e}{-5}, 2.5\mathrm{e}{-3}]$) & $1.8532$ & $1.8313$ & $0.00006$ & $266.3$ \\
+    \texttt{small} / $10\mathrm{k}$ & Sign-gate ($\gamma = 0.3$; final val $2.0604$) & $2.0346$ & $2.0795$ & $0.03704$ & $268.1$ \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+\section{Per-Seed Tables, Baseline Sweeps, and Multiple-Comparison Statistics}
+\label{app:stats}
+
+Tables~\ref{tab:app_seeds}--\ref{tab:app_sweep} provide complete per-seed validation/test records on \texttt{medium} ($2{,}500$ steps), paired strided-to-full-split comparisons, paired RNE vs.\ SR statistics, Holm--Bonferroni multiple-comparison adjustments across all baselines, and full LR sweeps for \texttt{BF16+AdamW} and \texttt{BF16+Adafactor+SR}.
+
+\begin{table}[t]
+  \centering
+  \caption{Complete per-seed validation and test BPC on \texttt{medium} ($32.11\mathrm{M}$, $2{,}500$ steps, $B=8, L=512$), with paired/Welch $t$, $10{,}000$-resample bootstrap $95\%$ CIs, and Holm--Bonferroni adjusted $p$-values.}
+  \label{tab:app_seeds}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Seed & \texttt{Unified-1B} Val (Test) & \texttt{BF16+AdamW} Val (Test) & \texttt{Ternary+RMS8} Val (Test) & \texttt{BF16+AF+SR} Val (Test) & Diff vs.\ \texttt{AdamW} & Diff vs.\ \texttt{RMS8} \\
+    \midrule
+    $42$ & $1.7231$ ($1.7069$) & $1.8596$ ($1.8552$) & $1.7329$ ($1.7150$) & $1.9198$ ($1.8979$) & $-0.1365$ & $-0.0098$ \\
+    $0$  & $1.7363$ ($1.7166$) & $1.8780$ ($1.8621$) & $1.7577$ ($1.7421$) & $1.9287$ ($1.9038$) & $-0.1417$ & $-0.0214$ \\
+    $1$  & $1.7326$ ($1.7184$) & $1.8868$ ($1.8707$) & $1.7787$ ($1.7724$) & $1.9238$ ($1.9018$) & $-0.1542$ & $-0.0461$ \\
+    $2$  & $1.7389$ ($1.7201$) & $1.9316$ ($1.8996$) & $1.7531$ ($1.7428$) & --- & $-0.1927$ & $-0.0142$ \\
+    $3$  & $1.7401$ ($1.7275$) & $1.9218$ ($1.8941$) & $1.7551$ ($1.7438$) & --- & $-0.1817$ & $-0.0150$ \\
+    \midrule
+    Mean $\pm$ Std & $1.7342 \pm 0.0068$ & $1.8956 \pm 0.0303$ & $1.7555 \pm 0.0163$ & $1.9241 \pm 0.0045$ & $-0.1614 \pm 0.0248$ & $-0.0213 \pm 0.0145$ \\
+    \multicolumn{7}{@{}l}{\footnotesize \textbf{Inference vs.\ \texttt{AdamW} ($n=5$):} paired $t=-14.574$, $p=0.000129$ (Holm $0.000258$); Welch $t=-11.626$, $p=0.000179$ (Holm $0.000358$); boot $95\%$ CI $[-0.1806, -0.1421]$.} \\
+    \multicolumn{7}{@{}l}{\footnotesize \textbf{Inference vs.\ \texttt{RMS8} ($n=5$):} paired $t=-3.292$, $p=0.030166$ (Holm $0.030166$); Welch $t=-2.698$, $p=0.039885$ (Holm $0.039885$); boot $95\%$ CI $[-0.0339, -0.0126]$.} \\
+    \multicolumn{7}{@{}l}{\footnotesize \textbf{Inference vs.\ \texttt{BF16+AF+SR} ($n=3$):} mean diff $-0.1934$, paired $t=-115.852$, $p=0.000074$ (Holm $0.000222$); Welch $p=0.000009$ (Holm $0.000027$); boot CI $[-0.1967, -0.1912]$.} \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \caption{Paired strided ($262\mathrm{k}$) vs.\ full-split ($5.0\mathrm{M}$) validation BPC and $3$-seed RNE vs.\ SR comparison on \texttt{medium} ($2{,}500$ steps).}
+  \label{tab:app_sr_rne}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lccccccc@{}}
+    \toprule
+    Method & Seed & Strided Val & Full Val & $\Delta$ (Full$-$Strided) & Test BPC & Full Test & Flip Rate \\
+    \midrule
+    \texttt{Unified-1B+Triton} (SR) & $42$ & $1.7397$ & $1.7580$ & $+0.0183$ & $1.7245$ & $1.7323$ & $0.00146$ \\
+    \texttt{Unified-1B+Triton} (SR) & $2$  & $1.7389$ & $1.7563$ & $+0.0174$ & $1.7201$ & $1.7278$ & $0.00140$ \\
+    \texttt{Unified-1B+Triton} (SR) & $3$  & $1.7401$ & $1.7549$ & $+0.0148$ & $1.7275$ & $1.7335$ & $0.00149$ \\
+    \midrule
+    \texttt{Unified-1B+Triton} (Det RNE) & $42$ & $1.7206$ & $1.7390$ & $+0.0184$ & $1.7020$ & $1.7074$ & $0.00032$ \\
+    \texttt{Unified-1B+Triton} (Det RNE) & $2$  & $1.7180$ & $1.7366$ & $+0.0186$ & $1.6984$ & $1.7054$ & $0.00034$ \\
+    \texttt{Unified-1B+Triton} (Det RNE) & $3$  & $1.7317$ & $1.7484$ & $+0.0167$ & $1.7165$ & $1.7254$ & $0.00037$ \\
+    \midrule
+    \texttt{BF16+AdamW} & $2$ & $1.9316$ & $1.9463$ & $+0.0147$ & $1.8996$ & $1.9206$ & --- \\
+    \texttt{BF16+AdamW} & $3$ & $1.9218$ & $1.9350$ & $+0.0132$ & $1.8941$ & $1.9151$ & --- \\
+    \texttt{BF16+Adafactor+SR} ($4\mathrm{e}{-4}$) & $42,0,1$ & $1.9241$ & $1.9389$ & $+0.0148$ & $1.9012$ & $1.9196$ & --- \\
+    \bottomrule
+    \multicolumn{8}{@{}l}{\footnotesize \textbf{Paired SR $-$ RNE ($n=3$, seeds $42,2,3$):} strided $+0.0161 \pm 0.0068$ (paired $p=0.0538$, boot CI $[+0.0084, +0.0209]$); full val $+0.0151 \pm 0.0074$ (paired $p=0.0723$, Welch $p=0.0456$, boot CI $[+0.0065, +0.0197]$).} \\
+  \end{tabular}%
+  }
+\end{table}
+
+\begin{table}[t]
+  \centering
+  \caption{Learning-rate sweeps on seed $42$ ($2{,}500$ steps) showing tuned optima for \texttt{BF16+AdamW} (\texttt{medium} / \texttt{large}) and \texttt{BF16+Adafactor+SR} (\texttt{medium}).}
+  \label{tab:app_sweep}
+  \footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    Baseline / Scale & $\eta = 4\times 10^{-4}$ & $\eta = 6\times 10^{-4}$ & $\eta = 8\times 10^{-4}$ & $\eta = 1\times 10^{-3}$ & $\eta = 2\times 10^{-3}$ & $\eta = 3\mathrm{e}{-3} / 5\mathrm{e}{-3}$ \\
+    \midrule
+    \texttt{BF16+AdamW} (\texttt{medium}) & $1.9094$ & $1.8915$ & \textbf{1.8596} & $1.9099^\ddagger$ & --- & --- \\
+    \texttt{BF16+AdamW} (\texttt{large}) & \textbf{1.7714} & $1.7793$ & $1.9497$ & $1.9902$ & --- & --- \\
+    \texttt{BF16+Adafactor+SR} (\texttt{medium}, strided) & \textbf{1.9198} & --- & $1.9240$ & $1.9785$ & $2.2348$ & $2.4890 / 2.8172$ \\
+    \texttt{BF16+Adafactor+SR} (\texttt{medium}, full val) & \textbf{1.9352} & --- & $1.9392$ & $1.9925$ & $2.2522$ & $2.5074 / 2.8350$ \\
+    \bottomrule
+  \end{tabular}%
+  }
+  \par\smallskip\raggedright\footnotesize
+  $^\ddagger$Evaluated at $\eta = 1.2\times 10^{-3}$ on \texttt{medium}.
+\end{table}
+
+\clearpage
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
