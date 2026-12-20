@@ -135,7 +135,7 @@ for \(W, g, m, v\); the last two are project / research designs.
 | **IEEE FP16** (half) | 1 sign + **5** exp + 10 mant | **Narrow** (max ~6.5×10⁴) | Classic mixed precision; needs **loss scaling**; squared Adam \(v\) can **overflow / underflow** more easily than FP32 |
 | **BF16** (bfloat16) | 1 sign + **8** exp + 7 mant | **Same exp field as FP32** | The usual “custom 16-bit float that keeps FP32’s exponent.” Wider range than FP16; **less** overflow risk; **coarser** precision (fewer mantissa bits). Often written **BF16** / bfloat16 — **not** “BP16” |
 | **WP2 exp/mant coding** | Discrete register digits split into scale vs fine bits | Set by digit budget \(n\), not IEEE | **Weight encoding** experiment (`v0_6_encoding`). Not IEEE floats. Sketch result: **fixed-point beat** exp/mant on MNIST |
-| **ExpFP / block-FP** (research notes) | Shared exponent per block + narrow mantissas | Rescaled per block | Proposed low-bit **grad / state** layout in `docs/temp/`; **not** the default Swarm pressure path today |
+| **ExpFP / block-FP** (research notes) | Shared exponent per block + narrow mantissas | Rescaled per block | Proposed low-bit **grad / state** layout; **not** the default Swarm pressure path today |
 
 **Why overflow talk targeted IEEE FP16, not “all 16-bit floats”:**  
 overflow/underflow of Adam’s second moment \(v \propto g^2\) is mainly an **IEEE FP16

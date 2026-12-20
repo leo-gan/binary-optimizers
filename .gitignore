@@ -21,6 +21,9 @@ dist/
 .pytest_cache/
 .ruff_cache/
 
+# Local working notes (keep off the public repository)
+docs/temp/
+
 # Local experiment artifacts (optional large outputs)
 checkpoints/
 results/

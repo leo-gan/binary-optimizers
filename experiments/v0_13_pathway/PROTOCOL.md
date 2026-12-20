@@ -1,8 +1,7 @@
 # Experiment v0.13 — Pathway optimizer (assembly-guided bit flips)
 
 **Path:** `experiments/v0_13_pathway/` · **Results:** `results/v0_13_pathway/`  
-**Algorithm:** [`docs/PATHWAY_OPTIMIZER.md`](../../docs/PATHWAY_OPTIMIZER.md)  
-**Essay (not protocol):** [`docs/temp/pathway_optimizer.md`](../../docs/temp/pathway_optimizer.md)
+**Algorithm:** [`docs/PATHWAY_OPTIMIZER.md`](../../docs/PATHWAY_OPTIMIZER.md)
 
 ## Claim
 

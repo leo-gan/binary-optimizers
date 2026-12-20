@@ -66,7 +66,6 @@ Baselines from v0.1–v0.4 are **reference points** (“this family can learn”
 | Bit-only backward / integer LayerNorm | **Not yet** (grand goal extends here later) |
 | Trillion-param pretrain | **No** |
 
-Background notes: `docs/temp/research.md`, `docs/temp/deep-research-report.md`.  
 Project front page: root `README.md`.
 
 **Unary Swarm (intended model, separate ladder):** frozen terms and experiment plan on

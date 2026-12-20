@@ -7,8 +7,6 @@ a compression-based assembly-index proxy.
 This is **not** Swarm. There is no population per weight. Pathway flips
 individual binary weights.
 
-Research essay (Assembly Theory motivation, not protocol):
-[`docs/temp/pathway_optimizer.md`](temp/pathway_optimizer.md).  
 Existence experiment: [`experiments/v0_13_pathway/`](../experiments/v0_13_pathway/).
 
 ---

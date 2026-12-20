@@ -4,8 +4,6 @@ A drop-in replacement for LayerNorm / BatchNorm that uses the same
 **pathway / assembly** objects as the flip optimizer: a discrete assembled
 motif, memory of past signs, and an integer-friendly residual scale.
 
-Essay (motivation, not protocol): [`temp/pathway_optimizer.md`](temp/pathway_optimizer.md)
-§ Hierarchical Assembly Constraints and § Memory-Driven Selection.  
 Optimizer: [`PATHWAY_OPTIMIZER.md`](PATHWAY_OPTIMIZER.md).  
 Code: `binary_optimizers/models/pathway_norm.py`.
 

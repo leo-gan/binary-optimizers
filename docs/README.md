@@ -63,10 +63,3 @@ These inform STE / voting baselines; the **latent-free Swarm ladder** lives unde
 
 Each folder has `PROTOCOL.md` / `README.md`. Notes: `experiments/v0_5_NOTES.md`,
 `v0_6_NOTES.md`, `v0_7_NOTES.md`.
-
----
-
-## Temp research notes
-
-`docs/temp/` — working notes and deeper background (not the source of truth for
-status; prefer PLAN.md and the README).

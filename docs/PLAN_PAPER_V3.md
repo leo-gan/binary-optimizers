@@ -1,6 +1,6 @@
 # Execution Plan: Paper v3 (`v0_20_lm_timr_v3`)
 
-> **Goal:** Produce a submission-ready Paper v3 by closing every legitimate methodological, mechanistic, systems-accounting, and reproducibility gap identified across `docs/temp/paper_v2/critique.{at,cg,ds}.md`, without turning v3 into an unfocused R&D kitchen sink.
+> **Goal:** Produce a submission-ready Paper v3 by closing every legitimate methodological, mechanistic, systems-accounting, and reproducibility gap identified in the paper v2 critique notes, without turning v3 into an unfocused R&D kitchen sink.
 
 ---
 
