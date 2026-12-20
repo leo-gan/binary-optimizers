@@ -1,0 +1,180 @@
+\begin{thebibliography}{10}
+
+\bibitem{bengio2013estimating}
+Yoshua Bengio, Nicholas L{\'e}onard, and Aaron Courville.
+\newblock Estimating or propagating gradients through stochastic neurons for conditional computation.
+\newblock {\em arXiv preprint arXiv:1308.3432}, 2013.
+
+\bibitem{bonin2026error}
+Pierre-Olivier Bonin.
+\newblock Error diffusion replaces latent weights: Training binary-weight language models on a few bits of dithered state.
+\newblock In {\em SLM-Agents: 1st Workshop on {SLMs} for Agentic Systems, NeurIPS}, 2026.
+\newblock arXiv:2610.34566, \url{https://arxiv.org/abs/2610.34566}; OpenReview: \url{https://openreview.net/forum?id=ZtrJISn7LJ}.
+
+\bibitem{chen2021actnn}
+Jianfei Chen, Lianmin Zheng, Zhewei Yao, Dequan Wang, Ion Stoica, Michael~W. Mahoney, and Joseph~E. Gonzalez.
+\newblock {ActNN}: Reducing training memory footprint via 2-bit activation compressed training.
+\newblock In {\em International Conference on Machine Learning (ICML)}, 2021.
+
+\bibitem{chen2016training}
+Tianqi Chen, Bing Xu, Chiyuan Zhang, and Carlos Guestrin.
+\newblock Training deep nets with sublinear memory cost.
+\newblock {\em arXiv preprint arXiv:1604.06174}, 2016.
+
+\bibitem{dao2022flashattention}
+Tri Dao, Daniel~Y. Fu, Stefano Ermon, Atri Rudra, and Christopher R{\'e}.
+\newblock {FlashAttention}: Fast and memory-efficient exact attention with {IO}-awareness.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)}, 2022.
+
+\bibitem{dettmers2022eightbit}
+Tim Dettmers, Mike Lewis, Sam Shleifer, and Luke Zettlemoyer.
+\newblock 8-bit optimizers via block-wise quantization.
+\newblock In {\em International Conference on Learning Representations (ICLR)}, 2022.
+
+\bibitem{floyd1976adaptive}
+Robert~W. Floyd and Louis Steinberg.
+\newblock An adaptive algorithm for spatial greyscale.
+\newblock {\em Proceedings of the Society for Information Display}, 17(2):75--77, 1976.
+
+\bibitem{ganeline2026secondmoment}
+Leonid Ganeline.
+\newblock Second-moment error diffusion: Latent-free 1.60-bit ternary training at 2.24 bytes per linear parameter under measured peak {PyTorch} memory.
+\newblock Companion manuscript, \url{https://github.com/leo-gan/binary-optimizers}, 2026.
+
+\bibitem{gupta2015deep}
+Suyog Gupta, Ankur Agrawal, Kailash Gopalakrishnan, and Pritish Narayanan.
+\newblock Deep learning with limited numerical precision.
+\newblock In {\em International Conference on Machine Learning (ICML)}, 2015.
+
+\bibitem{helwegen2019bop}
+Koen Helwegen, James Widdicombe, Lukas Geiger, Zechun Liu, Kwang-Ting Cheng, and Roeland Nusselder.
+\newblock Latent weights do not exist: Rethinking binarized neural network optimization.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)}, 2019.
+
+\bibitem{courbariaux2016binarized}
+Itay Hubara, Matthieu Courbariaux, Daniel Soudry, Ran El-Yaniv, and Yoshua Bengio.
+\newblock Binarized neural networks.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)}, 2016.
+
+\bibitem{jordan2024muon}
+Keller Jordan, Yuchen Jin, Vlado Boza, Jiacheng You, Franz Cesista, Laker Newhouse, and Jeremy Bernstein.
+\newblock Muon: An optimizer for hidden layers in neural networks.
+\newblock \url{https://kellerjordan.github.io/posts/muon/}, 2024.
+
+\bibitem{kingma2015adam}
+Diederik~P. Kingma and Jimmy Ba.
+\newblock Adam: A method for stochastic optimization.
+\newblock In {\em International Conference on Learning Representations (ICLR)}, 2015.
+
+\bibitem{liu2022gact}
+Xiaoxuan Liu, Lianmin Zheng, Dequan Wang, Yukuo Cen, Weice Chen, Xun Han, Jianfei Chen, Zhiyuan Liu, Jie Tang, Joseph~E. Gonzalez, Michael~W. Mahoney, and Alvin Cheung.
+\newblock {GACT}: Activation compressed training for generic network architectures.
+\newblock In {\em International Conference on Machine Learning (ICML)}, 2022.
+
+\bibitem{loshchilov2019decoupled}
+Ilya Loshchilov and Frank Hutter.
+\newblock Decoupled weight decay regularization.
+\newblock In {\em International Conference on Learning Representations (ICLR)}, 2019.
+
+\bibitem{lv2024adalomo}
+Kai Lv, Hang Yan, Qipeng Guo, Haijun Lv, and Xipeng Qiu.
+\newblock {AdaLomo}: Low-memory optimization with adaptive learning rate.
+\newblock In {\em Findings of the Association for Computational Linguistics: ACL 2024}, 2024.
+
+\bibitem{ma2024era}
+Shuming Ma, Hongyu Wang, Lingxiao Ma, Lei Wang, Wenhui Wang, Shaohan Huang, Li~Dong, Ruiping Wang, Jilong Xue, and Furu Wei.
+\newblock The era of 1-bit {LLMs}: All large language models are in 1.58 bits.
+\newblock {\em arXiv preprint arXiv:2402.17764}, 2024.
+
+\bibitem{mahoney2011large}
+Matt Mahoney.
+\newblock Large text compression benchmark.
+\newblock \url{https://mattmahoney.net/dc/text.html}, 2006.
+\newblock Accessed December 2026.
+
+\bibitem{mishra2021accelerating}
+Asit Mishra, Jorge~Albericio Latorre, Jeff Pool, Darko Stosic, Dusan Stosic, Ganesh Venkatesh, Chong Yu, and Paulius Micikevicius.
+\newblock Accelerating sparse deep neural networks.
+\newblock {\em arXiv preprint arXiv:2104.08378}, 2021.
+
+\bibitem{nikdan2026eco}
+Mahdi Nikdan, Amir Zandieh, Dan Alistarh, and Vahab Mirrokni.
+\newblock {ECO}: Quantized training without full-precision master weights.
+\newblock In {\em Proceedings of the 43rd International Conference on Machine Learning (ICML)}, volume 306 of {\em Proceedings of Machine Learning Research}, pages 93212--93231, 2026.
+
+\bibitem{ozkara2025stochastic}
+Kaan Ozkara, Tao Yu, and Youngsuk Park.
+\newblock Stochastic rounding for {LLM} training: Theory and practice.
+\newblock In {\em Proceedings of the 28th International Conference on Artificial Intelligence and Statistics (AISTATS)}, volume 258 of {\em Proceedings of Machine Learning Research}, pages 4402--4410, 2025.
+
+\bibitem{shazeer2020glu}
+Noam Shazeer.
+\newblock {GLU} variants improve transformer.
+\newblock {\em arXiv preprint arXiv:2002.05202}, 2020.
+
+\bibitem{shazeer2018adafactor}
+Noam Shazeer and Mitchell Stern.
+\newblock Adafactor: Adaptive learning rates with sublinear memory cost.
+\newblock In {\em International Conference on Machine Learning (ICML)}, 2018.
+
+\bibitem{su2024roformer}
+Jianlin Su, Murtadha Ahmed, Yu~Lu, Shengfeng Pan, Wen Bo, and Yunfeng Liu.
+\newblock {RoFormer}: Enhanced transformer with rotary position embedding.
+\newblock {\em Neurocomputing}, 568:127063, 2024.
+
+\bibitem{tieleman2012rmsprop}
+Tijmen Tieleman and Geoffrey Hinton.
+\newblock Lecture 6.5---{RMSProp}: Divide the gradient by a running average of its recent magnitude.
+\newblock COURSERA: Neural Networks for Machine Learning, 2012.
+
+\bibitem{tillet2019triton}
+Philippe Tillet, H.~T. Kung, and David Cox.
+\newblock Triton: An intermediate language and compiler for tiled neural network computations.
+\newblock In {\em Proceedings of the 3rd ACM SIGPLAN International Workshop on Machine Learning and Programming Languages (MAPL)}, pages 10--19, 2019.
+
+\bibitem{wang2023bitnet}
+Hongyu Wang, Shuming Ma, Li~Dong, Shaohan Huang, Huaijie Wang, Lingxiao Ma, Fan Yang, Ruiping Wang, Yi~Wu, and Furu Wei.
+\newblock {BitNet}: Scaling 1-bit transformers for large language models.
+\newblock {\em arXiv preprint arXiv:2310.11453}, 2023.
+
+\bibitem{wang2024bitnetcpp}
+Jinheng Wang, Hansong Zhou, Ting Song, Shaoguang Mao, Shuming Ma, Hongyu Wang, Yan Xia, and Furu Wei.
+\newblock 1-bit {AI} infra: Part 1.1, fast and lossless {BitNet} b1.58 inference on {CPUs}.
+\newblock {\em arXiv preprint arXiv:2410.16144}, 2024.
+
+\bibitem{wei2025tmac}
+Jianyu Wei, Shijie Cao, Ting Cao, Lingxiao Ma, Lei Wang, Yanyong Zhang, and Mao Yang.
+\newblock {T-MAC}: {CPU} renaissance via table lookup for low-bit {LLM} deployment on edge.
+\newblock In {\em Proceedings of the Twentieth European Conference on Computer Systems (EuroSys)}, 2025.
+
+\bibitem{xi2025coat}
+Haocheng Xi, Han Cai, Ligeng Zhu, Yao Lu, Kurt Keutzer, Jianfei Chen, and Song Han.
+\newblock {COAT}: Compressing optimizer states and activation for memory-efficient {FP8} training.
+\newblock In {\em International Conference on Learning Representations (ICLR)}, 2025.
+
+\bibitem{zamirai2020revisiting}
+Pedram Zamirai, Jian Zhang, Christopher~R. Aberger, and Christopher De~Sa.
+\newblock Revisiting {BFloat16} training.
+\newblock {\em arXiv preprint arXiv:2010.06192}, 2020.
+
+\bibitem{zhang2019root}
+Biao Zhang and Rico Sennrich.
+\newblock Root mean square layer normalization.
+\newblock In {\em Advances in Neural Information Processing Systems (NeurIPS)}, 2019.
+
+\bibitem{zhang2025adammini}
+Yushun Zhang, Congliang Chen, Ziniu Li, Tian Ding, Chenwei Wu, Diederik~P. Kingma, Yinyu Ye, Zhi-Quan Luo, and Ruoyu Sun.
+\newblock {Adam-mini}: Use fewer learning rates to gain more.
+\newblock In {\em International Conference on Learning Representations (ICLR)}, 2025.
+
+\bibitem{zhao2024galore}
+Jiawei Zhao, Zhenyu Zhang, Beidi Chen, Zhangyang Wang, Anima Anandkumar, and Yuandong Tian.
+\newblock {GaLore}: Memory-efficient {LLM} training by gradient low-rank projection.
+\newblock In {\em International Conference on Machine Learning (ICML)}, 2024.
+
+\bibitem{zhou2021learning}
+Aojun Zhou, Yukun Ma, Junnan Zhu, Jianbo Liu, Zhijie Zhang, Kun Yuan, Wenxiu Sun, and Hongsheng Li.
+\newblock Learning {N:M} fine-grained structured sparse neural networks from scratch.
+\newblock In {\em International Conference on Learning Representations (ICLR)}, 2021.
+
+\end{thebibliography}
