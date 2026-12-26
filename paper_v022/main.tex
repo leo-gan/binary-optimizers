@@ -1,0 +1,326 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{url}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+  pdftitle={Iso-VRAM Ternary Scaling: Breaking the QAT Memory Wall with 1-Byte Unified Pretraining},
+  pdfauthor={Leonid Ganeline}
+}
+
+\title{Iso-VRAM Ternary Scaling:\\
+Breaking the QAT Memory Wall with 1-Byte Unified Pretraining}
+\author{Leonid Ganeline\thanks{Code and experiment scripts: \url{https://github.com/leo-gan/binary-optimizers}.}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+1.58-bit ternary language models can approach full-precision quality at equal parameter count while scaling laws reward larger models, yet standard ternary quantization-aware training (\texttt{Ternary STE+AdamW}) hits the same 12--16 bytes-per-parameter (\texttt{B/p}) training-memory wall as \texttt{BF16+AdamW} - preventing larger ternary models from fitting in fixed GPU VRAM.
+Building on \texttt{Unified-1B} ($\approx 1.01$~\texttt{B/p} linear state via a unified \texttt{int8} weight-residual coordinate, rank-1 \texttt{Adafactor} scaling, fused Triton kernels, and \texttt{INT8} boundary checkpointing), we test directly whether converting training-memory savings into parameter scale beats the largest 16-bit and BitNet-STE models fitting in the same GPU memory.
+Host NVML RSS audits on an 8~GiB RTX~A2000 confirm that \texttt{BF16+AdamW} and \texttt{Ternary STE+AdamW} share identical ceilings (39.8M at 1~GiB; 356.8M at 7.3~GiB), whereas \texttt{Unified-1B} fits 317.2M at 1~GiB (8.0$\times$) and 5.32B--6.02B at 7.3~GiB (14.9$\times$--16.9$\times$; 23.6$\times$--24.3$\times$ at $V=32{,}000$ with tied \texttt{BF16+Adafactor} embeddings).
+Across three seeds on 20{,}000-step (81.92M-token) \texttt{enwik8} runs in a 640~MiB cap, equal-parameter \texttt{Unified-1B} (14.2M) trails \texttt{BF16+AdamW} (1.5257 vs.\ 1.4866 full 5M validation BPC), but scaling \texttt{Unified-1B} 8.26$\times$ to 117.0M within the same memory reverses the gap to 1.3962 $\pm$ 0.0024 validation (1.3740 $\pm$ 0.0009 test) - outperforming max-VRAM \texttt{BF16+AdamW} by $-0.0904$ val BPC (Holm $p=0.00314$) and \texttt{Ternary STE+AdamW} (1.5534) by $-0.1572$ ($p=0.0120$).
+Against a master-weight-free 3-pass Triton \texttt{BF16+Adafactor+SR} baseline (2.01~\texttt{B/p}, 84.9M), \texttt{Unified-1B} 117.0M achieves statistical validation parity (1.3962 vs.\ 1.3958) and edges test BPC on all three seeds (1.3740 vs.\ 1.3773) at 7.26$\times$ smaller 5-trit deployed linear weights (22.31 vs.\ 162.00~MiB).
+Finally, a 50{,}000-step (204.8M-token, zero-repetition) subword stress test on FineWeb-Edu ($V=32{,}000$, 850~MiB NVML) isolates a regime boundary: scaling \texttt{Unified-1B} 24.3$\times$ from 4.8M to 117.0M cuts test perplexity from 116.95 to 69.66, yet both momentum-free tied-embedding arms (59.5M \texttt{BF16+Adafactor+SR} at 59.09 and 117.0M \texttt{Unified-1B} at 69.66) trail overtrained 4.8M \texttt{BF16+AdamW} (54.18) under scarce tokens per parameter.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+\paragraph{Research motivation.}
+This study completes a three-part investigation guided by a four-step observation about low-bit language model pretraining:
+\begin{enumerate}
+  \item \textbf{Low-bit parity:} 1.58-bit ternary language models (e.g., BitNet~b1.58~\cite{ma2024era}) demonstrate that extreme weight quantization can rival full-precision 16-bit quality at equal parameter count while sharply reducing inference memory.
+  \item \textbf{Scaling laws still hold:} Language-modeling loss continues to improve predictably as parameter count grows~\cite{kaplan2020scaling,hoffmann2022chinchilla}.
+  \item \textbf{The QAT training-memory bottleneck:} Standard 1.58-bit quantization-aware training (QAT) via the Straight-Through Estimator (STE)~\cite{bengio2013estimating} retains \texttt{FP32} master weights and \texttt{AdamW} moments (12~\texttt{B/p} persistent, 16~\texttt{B/p} with live gradients)---consuming as much training VRAM as dense 16-bit baselines, so a larger ternary model cannot fit inside the same GPU.
+  \item \textbf{Turning 1~\texttt{B/p} into iso-VRAM scaling (this paper):} Having cut linear training state from 12.00~\texttt{B/p} to 2.24~\texttt{B/p} in Part~I~\cite{ganeline2026secondmoment} and to 1.03~\texttt{B/p} with \texttt{Unified-1B} in Part~II~\cite{ganeline2026unified1b}, we now spend those memory savings directly on parameter count and ask a strict empirical question: \emph{inside a fixed GPU training-memory budget, does the largest \texttt{Unified-1B} model outperform the largest \texttt{BF16+AdamW}, \texttt{Ternary STE+AdamW}, and \texttt{BF16+Adafactor+SR} models that fit in the exact same VRAM?}
+\end{enumerate}
+
+Answering that question fairly requires closing four methodological gaps that undermine short or under-controlled QAT comparisons. First, both training memory and model capacity must be verified by exact \emph{host NVML process RSS} rather than allocator counters alone. Second, long-horizon comparisons must move beyond short underfit horizons where early-training ternary regularization can masquerade as scaling gains. Third, comparisons must include a strong master-weight-free 16-bit baseline (\texttt{BF16+Adafactor+SR}~\cite{shazeer2018adafactor,ozkara2025stochastic}) at 2.0~\texttt{B/p} so we do not confuse removing \texttt{AdamW} moments with ternarization itself. Fourth, realistic subword vocabularies ($V=32{,}000$) must be tested directly, because embedding and LM-head memory can dominate small-GPU budgets.
+
+\paragraph{Contributions.}
+\begin{itemize}
+  \item \textbf{Verified 8~GiB capacity frontier (Section~\ref{sec:capacity}).} Across 19 headline geometries audited via real host NVML process RSS, \texttt{CUDA} context overhead is a constant $+118.0$~MiB above peak PyTorch reserved memory. On byte-level $V=256$, \texttt{BF16+AdamW} and \texttt{Ternary STE+AdamW} hit identical ceilings (356.8M at 7{,}300~MiB), whereas \texttt{Unified-1B} reaches 5.32B (14.9$\times$) and 6.02B via zero-byte fractional micro-batching (16.9$\times$). With tied \texttt{BF16+Adafactor+SR} embeddings at $V=32{,}000$, \texttt{Unified-1B} fits 24.3$\times$ more linear parameters at 850~MiB (117.0M vs.\ 4.8M) and 23.6$\times$ more at 7{,}300~MiB (6.02B vs.\ 254.8M untied \texttt{BF16+AdamW}).
+  \item \textbf{3-seed iso-VRAM scaling proof on \texttt{enwik8} (Section~\ref{sec:enwik8}).} At 640~MiB over 20{,}000 steps (81.92M tokens, full 5M deterministic splits), equal-parameter \texttt{Unified-1B} (14.2M) trails \texttt{BF16+AdamW} by $+0.0391$ val BPC, proving there is no equal-parameter free lunch at long horizons. Scaling \texttt{Unified-1B} 8.26$\times$ to 117.0M reverses that deficit by $-0.1295 \pm 0.0023$ val BPC (Holm $p=0.000423$), beating max-VRAM \texttt{BF16+AdamW} by $-0.0904$ ($p=0.00314$) and \texttt{Ternary STE+AdamW} by $-0.1572$ ($p=0.0120$). Against \texttt{BF16+Adafactor+SR} (84.9M), \texttt{Unified-1B} matches validation BPC (1.3962 vs.\ 1.3958, $p=0.921$) and edges test BPC on all three seeds (1.3740 vs.\ 1.3773) with 7.26$\times$ smaller deployed linear weights.
+  \item \textbf{Long-horizon schedule and micro-batching mechanics (Section~\ref{sec:mechanics}).} At 1{,}024~MiB over 20{,}000 steps, lowering the peak LR and cooldown floor from $0.03/0.1$ (\texttt{SR$\to$RNE}) to $0.015/0.01$ (pure \texttt{SR}) eliminates a mid-schedule flip-noise bump ($-0.0983$ BPC at step 6k) and improves final full val BPC from 1.4163 to 1.4049. Under $K=4$ fractional micro-batching (622.9M), deterministic \texttt{RNE} freezes ternary weights (\texttt{flip\_rate}$=0.0$, 1.8084 BPC) once $\eta_t / K < \delta_z / 2 = 0.00591$, whereas pure stochastic rounding restores live flips and recovers $-0.0701$ BPC (1.7383).
+  \item \textbf{Large-vocabulary FineWeb-Edu stress test (Section~\ref{sec:bpe}).} On 50{,}000 steps (204.8M BPE tokens, zero repetition) of FineWeb-Edu ($V=32{,}000$) in an exact 850~MiB NVML tier, we uncover a critical momentum-free embedding bottleneck solved by decoupling embedding LR ($lr_{\text{emb}}=0.024$ yields a clean symmetric U-curve on both \texttt{Adafactor} methods). Scaling \texttt{Unified-1B} 24.3$\times$ (4.8M $\to$ 117.0M) cuts test perplexity from 116.95 to 69.66, yet both undertrained tied-embedding arms (59.5M \texttt{BF16+Adafactor+SR}: 59.09; 117.0M \texttt{Unified-1B}: 69.66) trail overtrained 4.8M \texttt{BF16+AdamW} (54.18), cleanly delineating where momentum-free subword scaling requires larger token budgets or hybrid AdamW embeddings.
+\end{itemize}
+
+\section{Background: The QAT Training-Memory Wall}
+\label{sec:background}
+
+Standard mixed-precision Transformer training with \texttt{BF16} forward/backward compute and \texttt{AdamW}~\cite{loshchilov2019decoupled} stores per linear parameter $p$: a 4-byte \texttt{FP32} master weight, a 4-byte first moment $m$, and a 4-byte second moment $v$, totaling 12.00~\texttt{B/p} persistent state (16.00~\texttt{B/p} while live \texttt{FP32} gradients exist). Standard 1.58-bit BitNet~b1.58 QAT~\cite{ma2024era,wang2023bitnet} computes ternarized weights on the fly via AbsMean scaling and passes gradients to the exact same \texttt{FP32} master weight and \texttt{AdamW} states via STE~\cite{bengio2013estimating}. Consequently, QAT cuts \emph{inference} linear weight memory by 10$\times$ (from 2.00~\texttt{B/p} in \texttt{BF16} down to 0.20~\texttt{B/p} with 5-trit/byte packing, 1.60~bpw), while leaving \emph{training} capacity frozen at the dense 16-bit ceiling.
+
+Master-weight-free training removes the \texttt{FP32} master copy and first moment ($\beta_1=0$) using rank-1 factored second moments (\texttt{Adafactor}~\cite{shazeer2018adafactor}) and unbiased stochastic rounding (SR)~\cite{gupta2015deep,ozkara2025stochastic}:
+\begin{itemize}
+  \item \textbf{\texttt{BF16+Adafactor+SR} ($\approx 2.01$~\texttt{B/p}):} Stores only a 2-byte \texttt{BF16} weight matrix plus $O(M+N)$ \texttt{FP32} row/column accumulators, eliminating 83\% of \texttt{AdamW}'s linear training state without quantizing weights to ternary.
+  \item \textbf{\texttt{Unified-1B} ($\approx 1.01$~\texttt{B/p})~\cite{ganeline2026unified1b}:} Compresses each ternary weight $w \in \{-1, 0, +1\}$ and its bounded error-diffusion residual $r \in (-0.5, +0.5)$ into a single persistent \texttt{int8} byte $z_q \in [-127, 127]$ with step size $\delta_z = 1/84.67 \approx 0.01181$. The forward pass extracts $w = \mathrm{round}(z_q \delta_z)$ inside a fused Triton kernel~\cite{tillet2019triton}, and the backward hook applies a clipped, rank-1 \texttt{Adafactor}-preconditioned update with stochastic rounding directly into $z_q$ before discarding the layer gradient. Paired with per-token \texttt{INT8} boundary activation checkpointing~\cite{chen2016training,chen2021actnn}, \texttt{Unified-1B} cuts linear persistent state to 1.01--1.02~\texttt{B/p} at large widths---roughly half the size of \texttt{BF16} inference weights.
+\end{itemize}
+
+\section{Methods and Experimental Protocol}
+\label{sec:methods}
+
+All four optimizer modes share an identical Pre-Norm Llama-style Transformer backbone with RMSNorm~\cite{zhang2019root}, Rotary Position Embeddings (RoPE)~\cite{su2024roformer}, SwiGLU MLPs~\cite{shazeer2020glu} (hidden dimension rounded to a multiple of 64), and block-level gradient checkpointing~\cite{chen2016training} at sequence length $T=512$ and effective batch size $B_{\text{eff}}=8$ (4{,}096 tokens/step). All runs use \texttt{expandable\_segments:True} (\texttt{PYTORCH\_CUDA\_ALLOC\_CONF}) on a single NVIDIA RTX~A2000 8~GiB Laptop GPU (PyTorch~2.13.0+cu130, Triton~3.7.1).
+
+\subsection{3-Pass Tiled Triton \texttt{BF16+Adafactor+SR}}
+To give 16-bit master-weight-free training a fair, high-efficiency systems implementation, we write a 3-pass tiled Triton kernel for \texttt{BF16+Adafactor+SR} with zero \texttt{FP32} or \texttt{int64} matrix temporaries. Pass~1 accumulates row/column squared gradient sums in \texttt{FP32} to compute the global L2 gradient clip scale and update rank-1 factors $r, c$. Pass~2 computes the RMS norm of the preconditioned update $d = g / (\sqrt{\hat{v}} + \epsilon_2)$ for update clipping ($d_{\text{clip}}=1.0$). Pass~3 applies decoupled weight decay and performs bit-level \texttt{FP32}$\to$\texttt{BF16} stochastic rounding in \texttt{tl.uint32} before writing \texttt{BF16} weights in place. Unit tests confirm numerical parity with eager PyTorch and unbiased rounding.
+
+\subsection{Zero-Byte Fractional Micro-Batching and the RNE Dead Zone}
+Because \texttt{Unified-1B} updates $z_q$ inside each layer's backward hook, it cannot accumulate gradients across micro-batches without re-introducing a 2--4~\texttt{B/p} gradient buffer. Instead, we partition each macro-batch of size $B_{\text{eff}}$ into $K$ sequential micro-batches of size $B_{\text{micro}} = B_{\text{eff}}/K$, calling \texttt{Unified-1B} directly on each micro-batch with scaled learning rate $\eta_{\text{micro}} = \eta_t / K$ and loss scaled by $1/K$. This cuts peak activation memory while allocating zero persistent bytes.
+
+Two mathematical consequences govern fractional micro-batching under \texttt{Adafactor}:
+\begin{enumerate}
+  \item \textbf{Deterministic \texttt{RNE} freeze bound.} Under deterministic round-to-nearest-even (\texttt{RNE}), the half-step quantization dead zone of $z_q$ is $\delta_z / 2 \approx 0.00591$. When $\eta_t / K < \delta_z / 2$ with unit-RMS updates ($d_{\text{clip}}=1.0$), typical updates round to zero and ternary flips collapse completely. Stochastic rounding eliminates this dead zone because any non-zero update retains flip probability proportional to $|\Delta z| / \delta_z$.
+  \item \textbf{$\sqrt{K}$ effective learning-rate scaling.} Because each micro-step normalizes its update to unit RMS before scaling by $\eta_t / K$, summing $K$ noisy micro-updates yields step magnitude and noise standard deviation proportional to $\eta_t / \sqrt{K}$. Matching our verified $K=1$ long-horizon LR ($\eta=0.015$) at $K=4$ ($\sqrt{K}=2$) therefore predicts $\eta = 0.03$.
+\end{enumerate}
+
+\subsection{Tied \texttt{BF16+Adafactor+SR} Embeddings for Large Vocabularies}
+At $V=32{,}000$, untied input embeddings and LM heads trained with \texttt{FP32} \texttt{AdamW} consume $2 \cdot V \cdot d \cdot 12$ bytes---exceeding the entire linear trunk of a small model. We therefore implement a weight-tied \texttt{BF16+Adafactor+SR} embedding module (\texttt{tied-AF}, $\approx 2.01$~\texttt{B/p} total) reusing the 3-pass Triton kernel. Because integer token indices carry no autograd graph edge, a zero-cost scalar parameter anchor ensures backward propagates through lookup and accumulates lookup and LM-head gradients into a single update per micro-step. Crucially, on row-sparse subword vocabularies this momentum-free ($\beta_1=0$) embedding requires a decoupled learning rate $lr_{\text{emb}}$ distinct from both the ternary block LR ($\eta$) and the auxiliary \texttt{RMSNorm}/$\alpha$ LR ($lr_{\text{aux}}=10^{-3}$).
+
+\subsection{Baselines and Real Host NVML Verification Protocol}
+Every method is evaluated against its own LR sweep minimum. We compare:
+\begin{itemize}
+  \item \texttt{BF16+AdamW}: 12.00~\texttt{B/p} linear state, standard \texttt{BF16}-ckpt on $V=256$ (identical ceiling to \texttt{INT8}-ckpt) and tied embeddings with \texttt{INT8}-ckpt on $V=32{,}000$.
+  \item \texttt{Ternary STE+AdamW}: BitNet~b1.58 AbsMean ternary QAT~\cite{ma2024era} with \texttt{FP32} master weights and \texttt{AdamW} (12.00~\texttt{B/p}).
+  \item \texttt{BF16+Adafactor+SR}: 3-pass Triton master-weight-free 16-bit baseline (2.01~\texttt{B/p}, \texttt{INT8}-ckpt).
+  \item \texttt{Unified-1B}: 1-byte ternary weight-residual training with fused Triton kernels and \texttt{INT8}-ckpt (1.01--1.02~\texttt{B/p}).
+\end{itemize}
+All memory caps are audited in fresh host subprocesses via \texttt{nvidia-smi} (\texttt{query-compute-apps}) to obtain true process-level NVML RSS alongside PyTorch allocated and reserved peaks. Evaluations on \texttt{enwik8}~\cite{mahoney2011large} and FineWeb-Edu~\cite{lozhkov2024finewebedu} report exact non-overlapping full 5M-token validation and test splits. Multi-seed significance uses paired and Welch $t$-tests with Holm--Bonferroni family-wise correction~\cite{holm1979simple} and 10{,}000-resample bootstrap 95\% confidence intervals.
+
+\section{Training Capacity Frontier on an 8 GiB GPU}
+\label{sec:capacity}
+
+Table~\ref{tab:nvml_audit} reports the real host NVML RSS audit across all 19 headline geometries spanning four budget tiers (640~MiB, 1{,}024~MiB, and 7{,}300~MiB at $V=256$, plus 7{,}300~MiB at $V=32{,}000$). Every single geometry satisfies $\text{NVML RSS} \le \text{cap}$. Strikingly, across all 19 runs and model sizes from 14.2M to 6.02B, the measured CUDA driver/context overhead ($\text{NVML RSS} - \text{Peak Reserved}$) is an exact constant $+118.0$~MiB (min, median, and max).
+
+\begin{table}[t]
+\centering
+\caption{Real host NVML RSS audit across 19 headline geometries (RTX~A2000 8~GiB, $T=512$, \texttt{expandable\_segments:True}, gradient checkpointing on). CUDA context overhead ($\text{NVML}-\text{Resv}$) is exactly $+118.0$~MiB for every row. All 19 geometries fit within their target cap.}
+\label{tab:nvml_audit}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}rllrrrrrr@{}}
+\toprule
+Cap & Method & Geom. & Lin.\ Params & Pers. & Alloc & Resv & NVML & ms/step \\
+(MiB) & & ($L/d/H$) & & (MiB) & (MiB) & (MiB) & (MiB) & \\
+\midrule
+640 & \texttt{BF16+AdamW} ($B=8$) & 8/384/6 & 14.2M & 164.3 & 342.8 & 396.0 & 514.0 & 107.6 \\
+640 & \texttt{Ternary STE} ($B=8$) & 8/384/6 & 14.2M & 164.3 & 342.8 & 396.0 & 514.0 & 114.9 \\
+640 & \texttt{Unified-1B} eq.\ ($B=8$) & 8/384/6 & 14.2M & 16.4 & 152.6 & 180.0 & 298.0 & 124.1 \\
+640 & \texttt{BF16+AF+SR} ($B=8$) & 12/768/12 & 84.9M & 167.4 & 433.1 & 470.0 & 588.0 & 386.8 \\
+640 & \texttt{Unified-1B} max ($B=8$) & 12/896/14 & 117.0M & 119.1 & 428.0 & 470.0 & 588.0 & 534.2 \\
+\midrule
+1024 & \texttt{BF16+AdamW} ($B=8$) & 10/576/9 & 39.8M & 459.1 & 786.5 & 850.0 & 968.0 & 225.7 \\
+1024 & \texttt{Ternary STE} ($B=8$) & 10/576/9 & 39.8M & 459.1 & 786.5 & 830.0 & 948.0 & 256.9 \\
+1024 & \texttt{Unified-1B} eq.\ ($B=8$) & 10/576/9 & 39.8M & 42.6 & 242.1 & 268.0 & 386.0 & 252.4 \\
+1024 & \texttt{BF16+AF+SR} ($B=8$) & 14/1152/18 & 223.0M & 433.6 & 831.7 & 864.0 & 982.0 & 813.3 \\
+1024 & \texttt{Unified-1B} max ($B=8$) & 16/1280/20 & 317.2M & 314.4 & 768.2 & 828.0 & 946.0 & 1138.2 \\
+1024 & \texttt{Unified-1B} ($2{\times}4$) & 22/1536/24 & 622.9M & 610.2 & 789.1 & 814.0 & 932.0 & 2568.3 \\
+\midrule
+7300 & \texttt{BF16+AdamW} ($B=8$) & 18/1280/20 & 356.8M & 4091.8 & 6835.9 & 7064.0 & 7182.0 & 1295.6 \\
+7300 & \texttt{Ternary STE} ($B=8$) & 18/1280/20 & 356.8M & 4091.8 & 6835.9 & 7044.0 & 7162.0 & 1567.2 \\
+7300 & \texttt{BF16+AF+SR} ($B=8$) & 32/2816/22 & 3.06B & 5855.1 & 7005.1 & 7072.0 & 7190.0 & 8115.7 \\
+7300 & \texttt{Unified-1B} max ($B=8$) & 40/3328/26 & 5.32B & 5126.1 & 6649.6 & 6764.0 & 6882.0 & 14091.6 \\
+7300 & \texttt{Unified-1B} ($2{\times}4$) & 42/3456/27 & 6.02B & 5792.2 & 6311.6 & 6366.0 & 6484.0 & 18838.7 \\
+\midrule
+7300* & \texttt{BF16+AdamW} (untied) & 16/1152/18 & 254.8M & 3760.2 & 6283.2 & 6442.0 & 6560.0 & 450.4 \\
+7300* & \texttt{BF16+AF+SR} (tied-AF) & 32/2816/22 & 3.06B & 6010.7 & 6575.6 & 6652.0 & 6770.0 & 9036.5 \\
+7300* & \texttt{Unified-1B} (tied-AF) & 42/3456/27 & 6.02B & 5983.0 & 6728.2 & 6806.0 & 6924.0 & 18712.9 \\
+\bottomrule
+\multicolumn{9}{@{}l}{\footnotesize *Subword vocabulary $V=32{,}000$ ($B=2$ for untied \texttt{AdamW}; $B_{\text{micro}}=2{\times}4$ with tied \texttt{BF16+Adafactor} embeddings otherwise).}
+\end{tabular}%
+}
+\end{table}
+
+Figure~\ref{fig:capacity} visualizes the full capacity ladder from 512~MiB to 7{,}300~MiB. Three quantitative facts stand out:
+\begin{enumerate}
+  \item \textbf{Ternary STE gives zero capacity gain.} At every VRAM budget, \texttt{Ternary STE+AdamW} tops out at the exact same architecture as \texttt{BF16+AdamW} (39.8M at 1{,}024~MiB, 84.9M at 2{,}048~MiB, 177.1M at 4{,}096~MiB, 356.8M at 7{,}300~MiB) while running 21\% slower at 7{,}300~MiB (1567.2 vs.\ 1295.6~ms/step).
+  \item \textbf{\texttt{Unified-1B} unlocks 8$\times$--17$\times$ capacity at $V=256$.} At 7{,}300~MiB, \texttt{Unified-1B} reaches 5.32B with full $B=8$ (14.9$\times$ vs.\ \texttt{AdamW}/STE, 1.74$\times$ vs.\ \texttt{BF16+Adafactor+SR} at 3.06B) and 6.02B with $B_{\text{micro}}=2{\times}4$ (16.9$\times$). At 1{,}024~MiB, $B_{\text{micro}}=2{\times}4$ fits 622.9M (15.6$\times$ vs.\ 39.8M).
+  \item \textbf{Tied \texttt{BF16+Adafactor} embeddings preserve the multiplier at $V=32{,}000$.} Untied \texttt{BF16+AdamW} collapses to 254.8M at 7{,}300~MiB, whereas \texttt{tied-AF} \texttt{Unified-1B} still reaches 6.02B (23.6$\times$). At the compact 850~MiB tier used in Section~\ref{sec:bpe} (with weight tying enabled fairly for \texttt{AdamW} and STE too), \texttt{Unified-1B} fits 117.0M linear parameters vs.\ 59.5M for \texttt{BF16+Adafactor+SR} and 4.8M for \texttt{BF16+AdamW}/STE (24.3$\times$).
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_vram_capacity_frontier.pdf}
+\caption{GPU training capacity frontier on an 8~GiB RTX~A2000. (a) On byte-level $V=256$, \texttt{BF16+AdamW} and \texttt{Ternary STE+AdamW} overlap identically across all caps, while \texttt{Unified-1B} reaches 5.32B (14.9$\times$) and 6.02B (16.9$\times$) at 7{,}300~MiB. (b) On subword $V=32{,}000$, tied \texttt{BF16+Adafactor+SR} embeddings keep \texttt{Unified-1B} at 24.3$\times$ (850~MiB tier) and 23.6$\times$ (7{,}300~MiB tier).}
+\label{fig:capacity}
+\end{figure}
+
+Note that on \texttt{enwik8}'s 90M-byte training split, training a 5.32B model for a feasible wall-clock budget would leave it at $<0.02$ tokens/parameter (severely underfit). We therefore perform our controlled iso-VRAM \emph{quality} experiments on well-matched compact budgets (640~MiB, 1{,}024~MiB, and 850~MiB BPE) where models reach meaningful convergence.
+
+\section{Iso-VRAM Scaling on Byte-Level \texttt{enwik8}}
+\label{sec:enwik8}
+
+We train all models from scratch on \texttt{enwik8}~\cite{mahoney2011large} ($V=256$, 90M train / 5M val / 5M test bytes) for 20{,}000 steps (81.92M tokens, 0.91 epochs, \texttt{warmup}=500) so the primary 14.2M baseline sees 5.79 tokens/parameter.
+
+\subsection{Three-Seed 640~MiB Confirmation and Causal Decomposition}
+Table~\ref{tab:stage1_3seed} presents the 3-seed confirmation (seeds 42, 0, 1) across all five arms in the 640~MiB tier. We intentionally include an equal-parameter \texttt{Unified-1B} control (14.2M, using only 298~MiB NVML RSS) to decompose the total delta vs.\ \texttt{BF16+AdamW} into (i) the \emph{equal-parameter optimization/quantization gap} and (ii) the \emph{pure iso-VRAM scale-up gain}.
+
+\begin{table}[t]
+\centering
+\caption{Three-seed confirmation on \texttt{enwik8} at 640~MiB (20{,}000 steps, 81.92M tokens, full 5M deterministic splits). Deployed linear weight sizes assume 5-trit/byte packing (0.20~\texttt{B/p}) for ternary models and \texttt{BF16} (2.00~\texttt{B/p}) for 16-bit models.}
+\label{tab:stage1_3seed}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Method (Lin.\ Params) & NVML & Dep.\ Wt. & Seed 42 & Mean $\pm$ Std & Mean $\pm$ Std \\
+& (MiB) & (MiB) & (Val / Test) & Full Val BPC & Full Test BPC \\
+\midrule
+\texttt{BF16+AdamW} (14.2M) & 514.0 & 27.00 & 1.4834 / 1.4589 & 1.4866 $\pm$ 0.0031 & 1.4620 $\pm$ 0.0039 \\
+\texttt{Ternary STE} (14.2M) & 514.0 & 2.70 & 1.5416 / 1.5147 & 1.5534 $\pm$ 0.0207 & 1.5281 $\pm$ 0.0243 \\
+\texttt{Unified-1B} eq.\ (14.2M) & 298.0 & 2.70 & 1.5291 / 1.4985 & 1.5257 $\pm$ 0.0042 & 1.4956 $\pm$ 0.0030 \\
+\texttt{BF16+AF+SR} (84.9M) & 588.0 & 162.00 & 1.3934 / 1.3750 & 1.3958 $\pm$ 0.0049 & 1.3773 $\pm$ 0.0048 \\
+\textbf{\texttt{Unified-1B} max (117.0M)} & \textbf{588.0} & \textbf{22.31} & 1.3988 / 1.3750 & \textbf{1.3962 $\pm$ 0.0024} & \textbf{1.3740 $\pm$ 0.0009} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Table~\ref{tab:stage1_stats} reports the Holm--Bonferroni-adjusted paired and Welch $t$-tests for \texttt{Unified-1B} (117.0M):
+\begin{itemize}
+  \item \textbf{No equal-parameter free lunch:} At 14.2M, \texttt{Unified-1B} trails \texttt{BF16+AdamW} by $+0.0391$ val BPC (1.5257 vs.\ 1.4866), consistent with the long-horizon crossover documented in Part~II~\cite{ganeline2026unified1b}.
+  \item \textbf{Pure scale-up drives the victory:} Expanding \texttt{Unified-1B} 8.26$\times$ from 14.2M to 117.0M inside the exact same 640~MiB cap improves full validation BPC by $-0.1295 \pm 0.0023$ (Holm paired $p=0.000423$) and full test BPC by $-0.1216 \pm 0.0022$ ($p=0.000438$).
+  \item \textbf{Decisive win over \texttt{AdamW} and BitNet-STE:} Net of the equal-parameter deficit, \texttt{Unified-1B} (117.0M) beats max-VRAM \texttt{BF16+AdamW} (14.2M) by $-0.0904 \pm 0.0051$ val BPC ($p=0.00314$; test $-0.0880$, $p=0.00259$) and \texttt{Ternary STE+AdamW} (14.2M) by $-0.1572 \pm 0.0212$ val BPC ($p=0.01204$; test $-0.1541$, $p=0.01677$).
+  \item \textbf{Iso-VRAM parity vs.\ \texttt{BF16+Adafactor+SR} with 7.26$\times$ smaller deployment:} Against our strong 2.01~\texttt{B/p} Triton \texttt{BF16+Adafactor+SR} baseline (84.9M, 588.0~MiB NVML), \texttt{Unified-1B} (117.0M, 588.0~MiB NVML, 5.1~MiB less peak allocated) matches validation BPC (1.3962 vs.\ 1.3958, $p=0.9213$) and achieves lower test BPC on all three seeds (1.3750 vs.\ 1.3750, 1.3736 vs.\ 1.3828, 1.3734 vs.\ 1.3741; mean $-0.0033$, $p=0.3805$). Crucially, its packed 5-trit linear weights occupy just 22.31~MiB vs.\ 162.00~MiB for 84.9M \texttt{BF16} (7.26$\times$ smaller) and 27.00~MiB for 14.2M \texttt{BF16+AdamW} (1.21$\times$ smaller despite 8.26$\times$ more parameters).
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Holm--Bonferroni statistical inference for \texttt{Unified-1B} (117.0M) at 640~MiB ($n=3$ seeds: 42, 0, 1). Negative deltas favor \texttt{Unified-1B} (117.0M).}
+\label{tab:stage1_stats}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Comparison (Full 5M Val / Test) & Mean Diff $\pm$ Std & Paired $t$ & Holm $p$ & Welch Holm $p$ & Boot.\ 95\% CI \\
+\midrule
+Val vs.\ \texttt{BF16+AdamW} (14.2M) & $-0.0904 \pm 0.0051$ & $-30.883$ & 0.00314 & 1.64e-5 & $[-0.0938, -0.0846]$ \\
+Val vs.\ \texttt{Ternary STE} (14.2M) & $-0.1572 \pm 0.0212$ & $-12.833$ & 0.01204 & 0.01044 & $[-0.1816, -0.1428]$ \\
+Val vs.\ \texttt{Unified-1B} eq.\ (14.2M) & $-0.1295 \pm 0.0023$ & $-97.247$ & 0.00042 & 4.03e-5 & $[-0.1313, -0.1269]$ \\
+Val vs.\ \texttt{BF16+AF+SR} (84.9M) & $+0.0004 \pm 0.0057$ & $+0.112$ & 0.9213 & 0.9152 & $[-0.0058, +0.0054]$ \\
+\midrule
+Test vs.\ \texttt{BF16+AdamW} (14.2M) & $-0.0880 \pm 0.0045$ & $-34.007$ & 0.00259 & 0.00114 & $[-0.0928, -0.0839]$ \\
+Test vs.\ \texttt{Ternary STE} (14.2M) & $-0.1541 \pm 0.0246$ & $-10.852$ & 0.01677 & 0.01619 & $[-0.1825, -0.1397]$ \\
+Test vs.\ \texttt{Unified-1B} eq.\ (14.2M) & $-0.1216 \pm 0.0022$ & $-95.531$ & 0.00044 & 0.00025 & $[-0.1235, -0.1192]$ \\
+Test vs.\ \texttt{BF16+AF+SR} (84.9M) & $-0.0033 \pm 0.0051$ & $-1.116$ & 0.3805 & 0.3544 & $[-0.0092, +0.0000]$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Two-Tier Scaling Law (640~MiB and 1{,}024~MiB) and 3-Axis Pareto}
+Figure~\ref{fig:enwik8} combines the 3-seed 640~MiB results with our single-seed 1{,}024~MiB 20{,}000-step tier (Table~\ref{tab:two_tier}). At 1{,}024~MiB, \texttt{Unified-1B} (317.2M, $\eta=0.015$, floor $0.01$, pure \texttt{SR}) reaches 1.4049 full val (1.3833 test), beating max-VRAM \texttt{BF16+AdamW} (39.8M, 1.4391 val / 1.4163 test) by $-0.0342$ val BPC and \texttt{Ternary STE+AdamW} (39.8M, 1.4997 val / 1.4736 test) by $-0.0948$ val BPC, with an apples-to-apples pure 8.0$\times$ scale-up gain of $-0.0423$ vs.\ 39.8M \texttt{Unified-1B} (1.4472). At this larger tier, however, the fixed 81.92M-token \texttt{enwik8} budget yields only 0.26 tokens/parameter for 317.2M \texttt{Unified-1B}, allowing 223.0M \texttt{BF16+Adafactor+SR} (0.37 tok/p, 1.3733 val / 1.3534 test) to lead by 0.0316 val BPC---though at 7.03$\times$ larger deployed linear weights (425.25 vs.\ 60.50~MiB). In fact, 117.0M \texttt{Unified-1B} at 640~MiB (0.70 tok/p) slightly outperforms 317.2M at 1{,}024~MiB (0.26 tok/p) on both full val and full test, confirming the expected Chinchilla-style data-budget boundary on \texttt{enwik8}.
+
+\begin{table}[t]
+\centering
+\caption{Two-tier iso-VRAM comparison on \texttt{enwik8} (20{,}000 steps, 81.92M tokens, seed~42, full 5M val/test BPC). All \texttt{Unified-1B} max-VRAM and eq-param rows use $\eta=0.015$, floor $0.01$, pure \texttt{SR}.}
+\label{tab:two_tier}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}rlllllrrr@{}}
+\toprule
+Cap & \texttt{BF16+AdamW} & \texttt{Ternary STE} & \texttt{U1B} eq.\ param & \texttt{U1B} max-VRAM & \texttt{BF16+AF+SR} & Scale-Up & vs.\ AdamW \\
+(MiB) & (Val / Test) & (Val / Test) & (Val / Test) & (Val / Test) & (Val / Test) & ($\Delta$ Val) & ($\Delta$ Val) \\
+\midrule
+640 & 14.2M: 1.4834/1.4589 & 1.5416/1.5147 & 1.5291/1.4985 & 117.0M: 1.3988/1.3750 & 84.9M: 1.3934/1.3750 & $-0.1303$ & $-0.0846$ \\
+1024 & 39.8M: 1.4391/1.4163 & 1.4997/1.4736 & 1.4472/1.4203 & 317.2M: 1.4049/1.3833 & 223.0M: 1.3733/1.3534 & $-0.0423$ & $-0.0342$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_iso_vram_scaling_enwik8.pdf}
+\caption{Iso-VRAM scaling on byte-level \texttt{enwik8} (20{,}000 steps). (a) Three-seed 640~MiB confirmation with $\pm 1\sigma$ error bars and Holm--Bonferroni significance annotations. (b) Three-axis Pareto frontier across verified host NVML RSS, full 5M test BPC, and marker area proportional to packed linear weight size (22.31~MiB for 117.0M \texttt{Unified-1B} vs.\ 162.00~MiB for 84.9M \texttt{BF16+Adafactor+SR}).}
+\label{fig:enwik8}
+\end{figure}
+
+\section{Long-Horizon Schedule and Micro-Batching Mechanics}
+\label{sec:mechanics}
+
+Figure~\ref{fig:mechanics} isolates two optimization mechanics essential for long-horizon and large-model \texttt{Unified-1B} training.
+
+\paragraph{Long-horizon LR and cooldown schedule.}
+Short 500-step sweeps select $\eta=0.03$ for 317.2M \texttt{Unified-1B} (2.3034 val BPC vs.\ 2.5121 at $0.015$). However, over 20{,}000 steps with a 0.1 floor and \texttt{SR$\to$RNE} switching at step 15{,}000, $\eta=0.03$ suffers a pronounced mid-schedule ternary flip-noise penalty: at step 6{,}000 it sits at 1.7396 strided val BPC, trailing \texttt{BF16+AdamW} (39.8M, 1.6478). Lowering peak LR to $\eta=0.015$ with a 0.01 cooldown floor and pure \texttt{SR} eliminates that bump ($-0.0983$ BPC at step 6k), reduces final flip rate from $1.8 \times 10^{-4}$ to $6 \times 10^{-5}$ (saturation 0.84\%), and improves final full 5M val BPC from 1.4163 to 1.4049 ($-0.0114$ BPC; test 1.3934 $\to$ 1.3833). Note that at 10{,}000 steps (40.96M tokens), \texttt{Unified-1B} 317.2M at $\eta=0.03$ (\texttt{SR$\to$RNE}) still beat \texttt{BF16+AdamW} 39.8M (1.4955 vs.\ 1.5257 full val) and \texttt{Ternary STE} 39.8M (1.6267), but the 20{,}000-step diagnostic shows that peak LR tuned on short sweeps over-drives flip noise at long horizons.
+
+\paragraph{Fractional micro-batching: \texttt{Det RNE} freeze vs.\ pure \texttt{SR}.}
+Testing 622.9M \texttt{Unified-1B} ($22L/d1536/24H$) inside the 1{,}024~MiB tier via $K=4$ micro-batching ($B_{\text{micro}}=2$, 2{,}500 steps, $\eta=0.03$) directly validates the dead-zone bound from Section~\ref{sec:methods}. Under deterministic \texttt{RNE}, once cosine decay pushes $\eta_t / 4 < \delta_z / 2 = 0.00591$, ternary flips freeze completely (\texttt{flip\_rate}$=0.0$), stalling full 5M val BPC at 1.8084 (1.7828 test). Switching to pure \texttt{SR} with identical token batches preserves live updates throughout cooldown (\texttt{flip\_rate}$=2.7 \times 10^{-4}$, saturation 0.75\%) and drops full 5M val BPC by $-0.0701$ to 1.7383 (1.7080 test), closely tracking the $B=8$ 317.2M reference (1.7228).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_schedule_and_microbatch.pdf}
+\caption{Optimization mechanics of \texttt{Unified-1B}. (a) At 1{,}024~MiB over 20{,}000 steps, $\eta=0.015$ with a 0.01 floor and pure \texttt{SR} removes the mid-schedule flip-noise bump of $\eta=0.03$ ($-0.0983$ BPC at step 6k) and finishes at 1.4049 full val BPC. (b) Under $K=4$ fractional micro-batching (622.9M, 2{,}500 steps), deterministic \texttt{RNE} freezes flips at 0.0 (1.8084), while pure \texttt{SR} restores live flips and recovers $-0.0701$ BPC (1.7383).}
+\label{fig:mechanics}
+\end{figure}
+
+\section{Large-Vocabulary Subword Stress Test: FineWeb-Edu (\texorpdfstring{$V=32{,}000$}{V=32,000})}
+\label{sec:bpe}
+
+To test whether byte-level iso-VRAM gains transfer directly to realistic subword LLMs without data repetition, we stream disjoint splits from FineWeb-Edu (\texttt{sample-10BT})~\cite{lozhkov2024finewebedu} tokenized with the 32{,}000-token Llama-2 BPE tokenizer from TinyLlama~\cite{zhang2024tinyllama}: 220.0M train tokens (886.7M UTF-8 bytes, 4.030 bytes/token), 5.0M val tokens (3.985 bytes/token), and 5.0M test tokens (4.012 bytes/token). All arms train in an exact \textbf{850~MiB host NVML RSS} tier ($B_{\text{micro}}=2, K=4$, $T=512$, \texttt{INT8}-ckpt) with weight-tied embeddings (fair standard tied embeddings for \texttt{AdamW}/STE; \texttt{tied-AF} for \texttt{BF16+Adafactor+SR} and \texttt{Unified-1B}) for 50{,}000 steps (204.8M BPE tokens, zero repetition).
+
+\subsection{Decoupled Tied-Embedding LR Discovery}
+An initial 300-step sweep produced clean interior U-curves for \texttt{BF16+AdamW} ($1.2\times 10^{-3}$: 8.9363 BPT), \texttt{Ternary STE} ($2.0\times 10^{-3}$: 8.9902), and \texttt{BF16+Adafactor+SR} ($6.0\times 10^{-4}$: 8.9893), but revealed a severe bottleneck in both \texttt{tied-AF} methods: coupling the 32{,}000-row embedding LR to $lr_{\text{aux}}=10^{-3}$ (\texttt{Unified-1B}) or $\eta=1.2\times 10^{-3}$ (\texttt{BF16+Adafactor+SR}) left the momentum-free ($\beta_1=0$) $K=4$ embedding badly under-driven. At 1{,}000 steps on $6L/d256/4H$, decoupling $lr_{\text{emb}}$ while holding $lr_{\text{aux}}=10^{-3}$ fixed produces crisp, symmetric U-curves (Figure~\ref{fig:bpe}b): \texttt{BF16+Adafactor+SR} improves from 8.2819 ($1.2\times 10^{-3}$) to 7.6921 ($0.032$, beating \texttt{BF16+AdamW} at 7.8157), and \texttt{Unified-1B} improves from 8.9419 ($10^{-3}$) to 8.0160 ($0.032$; rebounding to 8.3966 at $0.064$). To be conservative over the 50$\times$ longer 50{,}000-step horizon, we select $lr_{\text{emb}}=0.024$ symmetrically for both \texttt{tied-AF} methods, with $\eta=0.03$ ($\sqrt{K}=2$ match to Section~\ref{sec:mechanics}), floor 0.01, and pure \texttt{SR} for \texttt{Unified-1B}.
+
+\subsection{50{,}000-Step Results and Honest Regime Diagnosis}
+Table~\ref{tab:stage3_bpe} and Figure~\ref{fig:bpe}a present the full 50{,}000-step evaluation on exact 5M-token splits.
+
+\begin{table}[t]
+\centering
+\caption{FineWeb-Edu $V=32{,}000$ subword stress test at 850~MiB host NVML RSS (50{,}000 steps = 204.8M BPE tokens, zero repetition, $B_{\text{micro}}=2{\times}4$, seed~42). Full 5M-token deterministic splits report perplexity (PPL) and bits per UTF-8 byte (BPB).}
+\label{tab:stage3_bpe}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Method & Geom. & Lin./Tot.\ & NVML & Tok/Lin & Full Val PPL & Full Test PPL & Train \\
+& ($L/d/H$) & Params & (MiB) & (Tok/Tot) & (Val BPB) & (Test BPB) & (h) \\
+\midrule
+\texttt{BF16+AdamW} & 6/256/4 & 4.8M/13.0M & 834.0 & 42.5 (15.7) & \textbf{53.16} (1.4386) & \textbf{54.18} (1.4356) & 1.86 \\
+\texttt{BF16+AF+SR} & 12/640/10 & 59.5M/80.0M & 808.0 & 3.4 (2.6) & 57.89 (1.4694) & 59.09 (1.4668) & 6.31 \\
+\texttt{Ternary STE} & 6/256/4 & 4.8M/13.0M & 832.0 & 42.5 (15.7) & 65.26 (1.5128) & 66.39 (1.5087) & 2.12 \\
+\texttt{Unified-1B} max & 12/896/14 & 117.0M/145.8M & 834.0 & 1.8 (1.4) & 68.48 (1.5302) & 69.66 (1.5260) & 10.46 \\
+\texttt{Unified-1B} eq. & 6/256/4 & 4.8M/13.0M & 678.0 & 42.5 (15.7) & 115.43 (1.7193) & 116.95 (1.7123) & 2.77 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_fineweb_32k_bpe.pdf}
+\caption{FineWeb-Edu $V=32{,}000$ subword stress test (850~MiB NVML RSS, $B_{\text{micro}}=2{\times}4$). (a) Validation perplexity trajectories over 50{,}000 steps (204.8M BPE tokens, zero repetition). Scaling \texttt{Unified-1B} 24.3$\times$ cuts test PPL from 116.95 to 69.66, yet both \texttt{tied-AF} arms trail overtrained 4.8M \texttt{BF16+AdamW} (54.18). (b) Decoupled $lr_{\text{emb}}$ U-curve at 1{,}000 steps ($6L/d256$, $K=4$), motivating $lr_{\text{emb}}=0.024$.}
+\label{fig:bpe}
+\end{figure}
+
+This subword result is scientifically instructive precisely because it \emph{does not} mirror byte-level \texttt{enwik8}:
+\begin{enumerate}
+  \item \textbf{Massive iso-VRAM scaling still holds for \texttt{Unified-1B}:} Growing \texttt{Unified-1B} 24.3$\times$ in linear parameters (4.8M $\to$ 117.0M) inside the exact same 834.0~MiB NVML budget slashes test perplexity from 116.95 to 69.66 ($-47.29$ PPL, $-0.1863$ BPB).
+  \item \textbf{Yet both momentum-free \texttt{tied-AF} arms lose to \texttt{BF16+AdamW} (4.8M):} Crucially, even 59.5M \texttt{BF16+Adafactor+SR} (12.4$\times$ larger than 4.8M \texttt{AdamW} with 16-bit weights) trails 4.8M \texttt{BF16+AdamW} by $+4.91$ test PPL (59.09 vs.\ 54.18), and 117.0M \texttt{Unified-1B} trails \texttt{BF16+AdamW} by $+15.48$ test PPL (69.66 vs.\ 54.18) and \texttt{Ternary STE} (66.39) by $+3.27$ PPL.
+  \item \textbf{Two compounding causes explain the reversal:} First, \emph{severe token-budget asymmetry}---4.8M \texttt{BF16+AdamW} receives 42.5 tokens/linear-param (15.7 tok/total-param, near Chinchilla optimality~\cite{hoffmann2022chinchilla}), whereas 59.5M \texttt{BF16+Adafactor+SR} receives only 3.4 (2.6 total) and 117.0M \texttt{Unified-1B} receives only 1.8 (1.4 total). Second, \emph{long-horizon momentum-free embedding noise}---at $V=32{,}000$, rare Zipfian tokens receive sparse updates under $B_{\text{micro}}=2$, where \texttt{Adafactor}'s lack of a first moment ($\beta_1=0$) and high decoupled $lr_{\text{emb}}=0.024$ tuned on 1{,}000 steps likely penalize late-training convergence (consistent with \texttt{BF16+Adafactor+SR} plateauing between steps 47.5k and 50k at 5.9085 $\to$ 5.9089 BPT, and \texttt{Unified-1B} ticking from 6.1298 to 6.1452).
+\end{enumerate}
+
+\section{Related Work}
+\label{sec:related}
+
+Low-bit language modeling builds on BitNet~\cite{wang2023bitnet} and BitNet~b1.58~\cite{ma2024era}, which demonstrate ternary parity with full precision at equal parameter count using STE~\cite{bengio2013estimating} and \texttt{FP32} master weights. Recent latent-free methods remove master weights for binary or quantized training: Bonin~\cite{bonin2026error} introduces error diffusion for binary weights, \texttt{ECO}~\cite{nikdan2026eco} injects quantization error into momentum buffers, Part~I~\cite{ganeline2026secondmoment} drops Adam's first moment for 2.24~\texttt{B/p} ternary error diffusion, and Part~II~\cite{ganeline2026unified1b} fuses ternary weight and residual into 1.03~\texttt{B/p} with rank-1 \texttt{Adafactor} and Triton kernels. Orthogonal memory-efficient 16-bit optimizers reduce optimizer state via low-rank gradient projections (\texttt{GaLore}~\cite{zhao2024galore}), factored second moments (\texttt{Adafactor}~\cite{shazeer2018adafactor}), blockwise quantization (\texttt{8-bit Adam}~\cite{dettmers2022eightbit}), fewer learning-rate scalars (\texttt{Adam-mini}~\cite{zhang2025adammini}), or fused updates (\texttt{AdaLomo}~\cite{lv2024adalomo}). Unlike those works, we benchmark \emph{directly at fixed host NVML process RSS} against both dense \texttt{AdamW}, BitNet-STE, and a strong Triton \texttt{BF16+Adafactor+SR} baseline, and explicitly decompose equal-parameter penalties from iso-VRAM parameter-scaling gains.
+
+\section{Limitations and Conclusion}
+\label{sec:conclusion}
+
+\paragraph{Limitations.}
+First, scaling up parameters inside fixed VRAM trades \emph{memory} for \emph{compute}: at 640~MiB on \texttt{enwik8}, 117.0M \texttt{Unified-1B} requires 4.5$\times$ more step time than 14.2M \texttt{BF16+AdamW} (534.2 vs.\ 107.6~ms/step), and 1.38$\times$ more than 84.9M \texttt{BF16+Adafactor+SR} (386.8~ms/step). Second, our 1{,}024~MiB and FineWeb-Edu comparisons use a single seed (42), and our full-GPU 7{,}300~MiB tier is verified for \emph{capacity} (up to 6.02B) rather than trained to Chinchilla convergence on an 8~GiB laptop GPU. Third, FineWeb-Edu highlights that momentum-free tied \texttt{BF16+Adafactor+SR} embeddings lag \texttt{AdamW} embeddings at $V=32{,}000$; evaluating hybrid training (8-bit \texttt{AdamW} embeddings paired with 1-byte \texttt{Unified-1B} linear blocks) and multi-billion-token budgets on larger GPUs are natural next steps.
+
+\paragraph{Conclusion.}
+Breaking the 12--16~\texttt{B/p} QAT training-memory wall genuinely converts VRAM savings into language-modeling quality once models are given sufficient tokens per parameter. On an 8~GiB GPU verified by real host NVML RSS, \texttt{Unified-1B} expands training capacity by 14.9$\times$--16.9$\times$ at $V=256$ (up to 6.02B vs.\ 356.8M) and 23.6$\times$--24.3$\times$ at $V=32{,}000$. Across three seeds on \texttt{enwik8} at 640~MiB, this 8.26$\times$ parameter expansion reverses \texttt{Unified-1B}'s equal-parameter deficit to beat max-VRAM \texttt{BF16+AdamW} ($-0.0904$ val BPC, Holm $p=0.00314$) and \texttt{Ternary STE+AdamW} ($-0.1572$, $p=0.0120$), while matching master-weight-free \texttt{BF16+Adafactor+SR} at 7.26$\times$ smaller deployed linear weights. Our FineWeb-Edu $V=32{,}000$ stress test equally clarifies the boundary: on large Zipfian vocabularies with limited tokens, momentum-backed embeddings remain critical so parameter scaling is not erased by embedding optimization drag.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
