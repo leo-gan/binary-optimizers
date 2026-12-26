@@ -1,0 +1,52 @@
+cff-version: 1.2.0
+type: software
+message: "If you use this repository or any of its companion PDF manuscripts, please cite the relevant paper below."
+title: "binary-optimizers: Latent-Free Low-Bit Ternary Language Model Training"
+authors:
+  - family-names: "Ganeline"
+    given-names: "Leonid"
+repository-code: "https://github.com/leo-gan/binary-optimizers"
+url: "https://github.com/leo-gan/binary-optimizers"
+date-released: 2026-12-26
+preferred-citation:
+  type: unpublished
+  title: "Iso-VRAM Ternary Scaling: Breaking the QAT Memory Wall with 1-Byte Unified Pretraining"
+  authors:
+    - family-names: "Ganeline"
+      given-names: "Leonid"
+  year: 2026
+  month: 12
+  url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v022/main.pdf"
+  repository-code: "https://github.com/leo-gan/binary-optimizers"
+  notes: "Part III manuscript PDF: paper_v022/main.pdf"
+references:
+  - type: unpublished
+    title: "Second-Moment Error Diffusion: Latent-Free 1.60-Bit Ternary Training at 2.24 Bytes per Linear Parameter under Measured Peak PyTorch Memory"
+    authors:
+      - family-names: "Ganeline"
+        given-names: "Leonid"
+    year: 2026
+    month: 12
+    url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper/main.pdf"
+    repository-code: "https://github.com/leo-gan/binary-optimizers"
+    notes: "Part I manuscript PDF: paper/main.pdf"
+  - type: unpublished
+    title: "Unified-1B: Training Ternary Language Models with 1.03 Bytes per Linear Parameter"
+    authors:
+      - family-names: "Ganeline"
+        given-names: "Leonid"
+    year: 2026
+    month: 12
+    url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v021/main.pdf"
+    repository-code: "https://github.com/leo-gan/binary-optimizers"
+    notes: "Part II manuscript PDF: paper_v021/main.pdf"
+  - type: unpublished
+    title: "Iso-VRAM Ternary Scaling: Breaking the QAT Memory Wall with 1-Byte Unified Pretraining"
+    authors:
+      - family-names: "Ganeline"
+        given-names: "Leonid"
+    year: 2026
+    month: 12
+    url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v022/main.pdf"
+    repository-code: "https://github.com/leo-gan/binary-optimizers"
+    notes: "Part III manuscript PDF: paper_v022/main.pdf"

@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+type: software
+message: "If you use Part II or its code, please cite the PDF manuscript below."
+title: "Unified-1B: Training Ternary Language Models with 1.03 Bytes per Linear Parameter"
+authors:
+  - family-names: "Ganeline"
+    given-names: "Leonid"
+repository-code: "https://github.com/leo-gan/binary-optimizers"
+url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v021/main.pdf"
+date-released: 2026-12-26
+preferred-citation:
+  type: unpublished
+  title: "Unified-1B: Training Ternary Language Models with 1.03 Bytes per Linear Parameter"
+  authors:
+    - family-names: "Ganeline"
+      given-names: "Leonid"
+  year: 2026
+  month: 12
+  url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v021/main.pdf"
+  repository-code: "https://github.com/leo-gan/binary-optimizers"
+  notes: "Part II manuscript PDF: paper_v021/main.pdf"

@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+type: software
+message: "If you use Part I or its code, please cite the PDF manuscript below."
+title: "Second-Moment Error Diffusion: Latent-Free 1.60-Bit Ternary Training at 2.24 Bytes per Linear Parameter under Measured Peak PyTorch Memory"
+authors:
+  - family-names: "Ganeline"
+    given-names: "Leonid"
+repository-code: "https://github.com/leo-gan/binary-optimizers"
+url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper/main.pdf"
+date-released: 2026-12-26
+preferred-citation:
+  type: unpublished
+  title: "Second-Moment Error Diffusion: Latent-Free 1.60-Bit Ternary Training at 2.24 Bytes per Linear Parameter under Measured Peak PyTorch Memory"
+  authors:
+    - family-names: "Ganeline"
+      given-names: "Leonid"
+  year: 2026
+  month: 12
+  url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper/main.pdf"
+  repository-code: "https://github.com/leo-gan/binary-optimizers"
+  notes: "Part I manuscript PDF: paper/main.pdf"
