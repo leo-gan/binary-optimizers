@@ -353,3 +353,123 @@ def test_stage1_stats_helpers() -> None:
     assert lo <= -0.085 <= hi
 
 
+def test_tied_adafactor_emb_and_bpe_training() -> None:
+    import numpy as np
+
+    from experiments.v0_22_iso_vram.layers import TiedBF16AdafactorEmbedding
+    from experiments.v0_22_iso_vram.train import run_iso_vram_arm
+
+    rng = np.random.default_rng(99)
+    train_data = rng.integers(0, 128, size=4096, dtype=np.uint16)
+    val_data = rng.integers(0, 128, size=1024, dtype=np.uint16)
+    test_data = rng.integers(0, 128, size=1024, dtype=np.uint16)
+
+    # 1. unified_1b + tied_adafactor_emb: separated emb_lr vs lr_main, dynamics & sparsity safe
+    cfg = IsoVRAMGPTConfig(
+        vocab_size=128,
+        seq_len=32,
+        n_layers=2,
+        d_model=64,
+        n_heads=4,
+        mode="unified_1b",
+        use_triton=False,
+        tied_adafactor_emb=True,
+        seed=3,
+    )
+    model, _ = build_iso_vram_model(cfg, lr_main=0.015, lr_aux=1e-3, device=torch.device("cpu"))
+    assert isinstance(model.tied_emb, TiedBF16AdafactorEmbedding)
+    assert model.tied_emb.current_lr == pytest.approx(1e-3)
+    assert model.blocks[0].attn.wq.current_lr == pytest.approx(0.015)
+    assert model.mean_sparsity() is not None
+    dyn = model.collect_dynamics()
+    assert dyn["mean_layer_lr"] == pytest.approx(0.015)
+
+    res_u = run_iso_vram_arm(
+        arm_id="smoke_tied_af_u1b",
+        mode="unified_1b",
+        n_layers=2,
+        d_model=64,
+        n_heads=4,
+        steps=2,
+        batch_size=2,
+        micro_steps=2,
+        seq_len=32,
+        vocab_size=128,
+        lr_main=0.015,
+        lr_aux=1e-3,
+        warmup_steps=1,
+        eval_every=1,
+        eval_batches=2,
+        eval_batch_size=2,
+        use_triton=False,
+        tied_adafactor_emb=True,
+        bytes_per_token=4.0,
+        full_eval=True,
+        seed=3,
+        device=torch.device("cpu"),
+        train_data=train_data,
+        val_data=val_data,
+        test_data=test_data,
+    )
+    assert res_u["val_ppl"] == pytest.approx(2.0 ** res_u["final_val_bpc"], rel=1e-3)
+    assert res_u["full_val_ppl"] == pytest.approx(2.0 ** res_u["full_val_bpc"], rel=1e-3)
+    assert res_u["full_val_bpb"] == pytest.approx(res_u["full_val_bpc"] / 4.0, abs=1e-3)
+    assert res_u["full_test_bpb"] == pytest.approx(res_u["full_test_bpc"] / 4.0, abs=1e-3)
+
+    # 2. bf16_adamw + tied_emb: weight tying deduplicated in memory measurement
+    cfg_t = IsoVRAMGPTConfig(
+        vocab_size=128,
+        seq_len=32,
+        n_layers=2,
+        d_model=64,
+        n_heads=4,
+        mode="bf16_adamw",
+        tied_emb=True,
+        seed=5,
+    )
+    model_t, opt_t = build_iso_vram_model(cfg_t, lr_main=6e-4, device=torch.device("cpu"))
+    assert model_t.lm_head is not None and model_t.tok_emb is not None
+    assert model_t.lm_head.weight is model_t.tok_emb.weight
+    cfg_u = IsoVRAMGPTConfig(
+        vocab_size=128,
+        seq_len=32,
+        n_layers=2,
+        d_model=64,
+        n_heads=4,
+        mode="bf16_adamw",
+        tied_emb=False,
+        seed=5,
+    )
+    model_u, opt_u = build_iso_vram_model(cfg_u, lr_main=6e-4, device=torch.device("cpu"))
+    mem_t = measure_iso_vram_memory(model_t, opt_t)
+    mem_u = measure_iso_vram_memory(model_u, opt_u)
+    assert mem_u["n_total_params"] - mem_t["n_total_params"] == 128 * 64
+
+    res_a = run_iso_vram_arm(
+        arm_id="smoke_tied_adamw",
+        mode="bf16_adamw",
+        n_layers=2,
+        d_model=64,
+        n_heads=4,
+        steps=2,
+        batch_size=2,
+        micro_steps=1,
+        seq_len=32,
+        vocab_size=128,
+        lr_main=6e-4,
+        warmup_steps=1,
+        eval_every=2,
+        eval_batches=2,
+        eval_batch_size=2,
+        tied_emb=True,
+        bytes_per_token=4.0,
+        full_eval=False,
+        seed=5,
+        device=torch.device("cpu"),
+        train_data=train_data,
+        val_data=val_data,
+    )
+    assert res_a["val_ppl"] > 0 and res_a["bytes_per_token"] == pytest.approx(4.0)
+
+
+

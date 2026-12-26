@@ -60,6 +60,7 @@ class IsoVRAMGPTConfig:
     int8_checkpoint: bool = False
     use_triton: bool = True
     residual_depth_init: bool = True
+    tied_emb: bool = False
     tied_adafactor_emb: bool = False
     seed: int = 0
 
@@ -211,10 +212,13 @@ class IsoVRAMGPT(nn.Module):
                     torch.randn(self.tok_emb.weight.shape, generator=gen) * 0.02
                 )
             self.lm_head = nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
-            with torch.no_grad():
-                self.lm_head.weight.copy_(
-                    torch.randn(self.lm_head.weight.shape, generator=gen) * 0.02
-                )
+            if cfg.tied_emb:
+                self.lm_head.weight = self.tok_emb.weight
+            else:
+                with torch.no_grad():
+                    self.lm_head.weight.copy_(
+                        torch.randn(self.lm_head.weight.shape, generator=gen) * 0.02
+                    )
 
         self.blocks = nn.ModuleList(
             [_IsoBlock(cfg, block_idx=i) for i in range(cfg.n_layers)]
@@ -256,9 +260,12 @@ class IsoVRAMGPT(nn.Module):
             )
         return layers
 
-    def set_layer_lr(self, lr: float) -> None:
+    def set_layer_lr(self, lr: float, emb_lr: float | None = None) -> None:
         for layer in self.fused_layers():
-            layer.current_lr = float(lr)
+            if isinstance(layer, TiedBF16AdafactorEmbedding) and emb_lr is not None:
+                layer.current_lr = float(emb_lr)
+            else:
+                layer.current_lr = float(lr)
 
     def set_deterministic_quant(self, enabled: bool) -> None:
         for layer in self.fused_layers():
@@ -289,6 +296,8 @@ class IsoVRAMGPT(nn.Module):
             zeros = 0
             total = 0
             for layer in self.fused_layers():
+                if not isinstance(layer, UnifiedInt8AdafactorLinear):
+                    continue
                 w = layer.unpack_int8()
                 zeros += int((w == 0).sum().item())
                 total += int(w.numel())
@@ -312,6 +321,8 @@ class IsoVRAMGPT(nn.Module):
         sat_fracs: list[float] = []
         layer_lrs: list[float] = []
         for layer in self.fused_layers():
+            if isinstance(layer, TiedBF16AdafactorEmbedding):
+                continue
             if getattr(layer, "last_flip_rate", None) is not None:
                 flip_rates.append(float(layer.last_flip_rate))
             sat_fracs.append(float(layer.saturation_fraction()))
@@ -373,7 +384,8 @@ def build_iso_vram_model(
         aux_opt = torch.optim.AdamW(
             model.parameters(), lr=float(lr_aux), betas=(0.9, 0.95), weight_decay=0.0
         )
-        model.set_layer_lr(lr_main)
+        emb_lr = lr_aux if cfg.mode == "unified_1b" else lr_main
+        model.set_layer_lr(lr_main, emb_lr=emb_lr)
     return model, aux_opt
 
 

@@ -40,6 +40,20 @@ from experiments.v0_22_iso_vram.model import (  # noqa: E402
 )
 
 
+def load_bpe_memmap_splits(
+    data_dir: Path,
+) -> tuple[np.memmap, np.memmap, np.memmap, dict[str, Any]]:
+    """Load disjoint uint16 BPE memmap splits and metadata from data_dir."""
+    meta_path = data_dir / "meta.json"
+    if not meta_path.exists():
+        raise FileNotFoundError(f"BPE metadata not found at {meta_path}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    train_mm = np.memmap(data_dir / "train.bin", dtype=np.uint16, mode="r")
+    val_mm = np.memmap(data_dir / "val.bin", dtype=np.uint16, mode="r")
+    test_mm = np.memmap(data_dir / "test.bin", dtype=np.uint16, mode="r")
+    return train_mm, val_mm, test_mm, meta
+
+
 def train_macro_step(
     model: IsoVRAMGPT,
     aux_opt: torch.optim.Optimizer,
@@ -49,6 +63,7 @@ def train_macro_step(
     micro_steps: int,
     lr_main_cur: float,
     lr_aux_cur: float,
+    lr_emb_cur: float | None = None,
     device: torch.device,
 ) -> float:
     """Execute one macro-step over x_full/y_full with optional fractional micro-batching (Idea B)."""
@@ -60,7 +75,12 @@ def train_macro_step(
     else:
         for pg in aux_opt.param_groups:
             pg["lr"] = lr_aux_cur
-        model.set_layer_lr(lr_main_cur / float(micro_steps))
+        emb_lr_eff = (
+            lr_emb_cur
+            if lr_emb_cur is not None
+            else (lr_aux_cur if model.cfg.mode == "unified_1b" else lr_main_cur)
+        )
+        model.set_layer_lr(lr_main_cur / float(micro_steps), emb_lr=emb_lr_eff / float(micro_steps))
 
     autocast_ctx = (
         torch.amp.autocast("cuda", dtype=torch.bfloat16)
@@ -110,6 +130,7 @@ def run_iso_vram_arm(
     vocab_size: int = 256,
     lr_main: float,
     lr_aux: float = 1e-3,
+    lr_emb: float | None = None,
     lr_min_ratio: float = 0.1,
     d_clip: float | None = 1.0,
     weight_decay: float = 0.01,
@@ -121,7 +142,10 @@ def run_iso_vram_arm(
     int8_checkpoint: bool = False,
     use_triton: bool = True,
     residual_depth_init: bool = True,
+    tied_emb: bool = False,
     tied_adafactor_emb: bool = False,
+    bytes_per_token: float | None = None,
+    test_bytes_per_token: float | None = None,
     rne_switch_frac: float = -1.0,
     full_eval: bool = False,
     seed: int = 42,
@@ -146,6 +170,7 @@ def run_iso_vram_arm(
         int8_checkpoint=int8_checkpoint,
         use_triton=use_triton,
         residual_depth_init=residual_depth_init,
+        tied_emb=tied_emb,
         tied_adafactor_emb=tied_adafactor_emb,
         seed=seed,
     )
@@ -209,6 +234,7 @@ def run_iso_vram_arm(
             micro_steps=micro_steps,
             lr_main_cur=lr_main * factor,
             lr_aux_cur=lr_aux * factor,
+            lr_emb_cur=(lr_emb * factor if lr_emb is not None else None),
             device=device,
         )
         if device.type == "cuda":
@@ -303,6 +329,7 @@ def run_iso_vram_arm(
         "tokens": steps * b_eff * seq_len,
         "lr_main": lr_main,
         "lr_aux": lr_aux,
+        "lr_emb": lr_emb,
         "lr_min_ratio": lr_min_ratio,
         "d_clip": d_clip,
         "weight_decay": weight_decay,
@@ -311,6 +338,7 @@ def run_iso_vram_arm(
         "int8_checkpoint": int8_checkpoint,
         "use_triton": use_triton,
         "residual_depth_init": residual_depth_init,
+        "tied_emb": tied_emb,
         "tied_adafactor_emb": tied_adafactor_emb,
         "rne_switch_frac": rne_switch_frac,
         "rne_switch_step": rne_switch_step,
@@ -328,6 +356,24 @@ def run_iso_vram_arm(
         "memory": {**mem_info, **cuda_stats},
         "history": history,
     }
+    if bytes_per_token is not None or vocab_size > 256:
+        result["val_ppl"] = round(2.0 ** final_val_bpc, 4)
+        result["best_val_ppl"] = round(2.0 ** best_bpc, 4)
+        if full_val_bpc is not None:
+            result["full_val_ppl"] = round(2.0 ** full_val_bpc, 4)
+        if full_test_bpc is not None:
+            result["full_test_ppl"] = round(2.0 ** full_test_bpc, 4)
+        if bytes_per_token is not None:
+            val_bpt = float(bytes_per_token)
+            test_bpt = float(test_bytes_per_token) if test_bytes_per_token is not None else val_bpt
+            result["bytes_per_token"] = round(val_bpt, 6)
+            if test_bytes_per_token is not None:
+                result["val_bytes_per_token"] = round(val_bpt, 6)
+                result["test_bytes_per_token"] = round(test_bpt, 6)
+            if full_val_bpc is not None:
+                result["full_val_bpb"] = round(full_val_bpc / val_bpt, 4)
+            if full_test_bpc is not None:
+                result["full_test_bpb"] = round(full_test_bpc / test_bpt, 4)
 
     del model, aux_opt
     gc.collect()
@@ -350,6 +396,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--vocab-size", type=int, default=256)
     p.add_argument("--lr-main", type=float, required=True)
     p.add_argument("--lr-aux", type=float, default=1e-3)
+    p.add_argument("--lr-emb", type=float, default=None)
     p.add_argument("--lr-min-ratio", type=float, default=0.1)
     p.add_argument("--weight-decay", type=float, default=0.01)
     p.add_argument("--warmup-steps", type=int, default=125)
@@ -359,7 +406,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--int8-checkpoint", action="store_true")
     p.add_argument("--no-grad-checkpoint", action="store_true")
     p.add_argument("--no-triton", action="store_true")
+    p.add_argument("--tied-emb", action="store_true")
     p.add_argument("--tied-adafactor-emb", action="store_true")
+    p.add_argument("--data-dir", type=Path, default=None)
     p.add_argument("--rne-switch-frac", type=float, default=-1.0)
     p.add_argument("--full-eval", action="store_true")
     p.add_argument("--seed", type=int, default=42)
@@ -375,7 +424,17 @@ def main(argv: list[str] | None = None) -> int:
     else:
         device = torch.device(args.device)
 
-    train_data, val_data, test_data = load_enwik8_splits()
+    bytes_per_token: float | None = None
+    test_bytes_per_token: float | None = None
+    if args.data_dir is not None:
+        train_data, val_data, test_data, meta = load_bpe_memmap_splits(args.data_dir)
+        splits = meta.get("splits", {})
+        if "val" in splits and "bytes_per_token" in splits["val"]:
+            bytes_per_token = float(splits["val"]["bytes_per_token"])
+        if "test" in splits and "bytes_per_token" in splits["test"]:
+            test_bytes_per_token = float(splits["test"]["bytes_per_token"])
+    else:
+        train_data, val_data, test_data = load_enwik8_splits()
     res = run_iso_vram_arm(
         arm_id=args.arm_id,
         mode=args.mode,
@@ -389,6 +448,7 @@ def main(argv: list[str] | None = None) -> int:
         vocab_size=args.vocab_size,
         lr_main=args.lr_main,
         lr_aux=args.lr_aux,
+        lr_emb=args.lr_emb,
         lr_min_ratio=args.lr_min_ratio,
         weight_decay=args.weight_decay,
         warmup_steps=args.warmup_steps,
@@ -398,7 +458,10 @@ def main(argv: list[str] | None = None) -> int:
         grad_checkpoint=not args.no_grad_checkpoint,
         int8_checkpoint=bool(args.int8_checkpoint),
         use_triton=not args.no_triton,
+        tied_emb=bool(args.tied_emb),
         tied_adafactor_emb=bool(args.tied_adafactor_emb),
+        bytes_per_token=bytes_per_token,
+        test_bytes_per_token=test_bytes_per_token,
         rne_switch_frac=args.rne_switch_frac,
         full_eval=bool(args.full_eval),
         seed=args.seed,
