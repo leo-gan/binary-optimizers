@@ -107,6 +107,7 @@ def run_worker(args: argparse.Namespace) -> int:
             int8_checkpoint=bool(args.int8_checkpoint),
             use_triton=True,
             residual_depth_init=True,
+            tied_emb=bool(args.tied_emb),
             tied_adafactor_emb=bool(args.tied_adafactor_emb),
             seed=42,
         )
@@ -164,6 +165,7 @@ def run_worker(args: argparse.Namespace) -> int:
             "seq_len": args.seq_len,
             "vocab_size": args.vocab_size,
             "int8_checkpoint": bool(args.int8_checkpoint),
+            "tied_emb": bool(args.tied_emb),
             "tied_adafactor_emb": bool(args.tied_adafactor_emb),
             "peak_alloc_mib": round(peak_alloc_mib, 2),
             "peak_reserved_mib": round(peak_reserved_mib, 2),
@@ -572,6 +574,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--seq-len", type=int, default=512)
     p.add_argument("--vocab-size", type=int, default=256)
     p.add_argument("--int8-checkpoint", action="store_true")
+    p.add_argument("--tied-emb", action="store_true")
     p.add_argument("--tied-adafactor-emb", action="store_true")
     p.add_argument("--timeout-s", type=int, default=240)
     p.add_argument("--only-arms", type=str, default="")
