@@ -5,6 +5,7 @@ title: "binary-optimizers: Latent-Free Low-Bit Ternary Language Model Training"
 authors:
   - family-names: "Ganeline"
     given-names: "Leonid"
+    orcid: "https://orcid.org/0009-0003-4295-4443"
 repository-code: "https://github.com/leo-gan/binary-optimizers"
 url: "https://github.com/leo-gan/binary-optimizers"
 date-released: 2026-12-26
@@ -14,9 +15,11 @@ preferred-citation:
   authors:
     - family-names: "Ganeline"
       given-names: "Leonid"
+      orcid: "https://orcid.org/0009-0003-4295-4443"
   year: 2026
   month: 12
-  url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v022/main.pdf"
+  doi: "10.5281/zenodo.25675455"
+  url: "https://doi.org/10.5281/zenodo.25675455"
   repository-code: "https://github.com/leo-gan/binary-optimizers"
   notes: "Part III manuscript PDF: paper_v022/main.pdf"
 references:
@@ -25,9 +28,11 @@ references:
     authors:
       - family-names: "Ganeline"
         given-names: "Leonid"
+        orcid: "https://orcid.org/0009-0003-4295-4443"
     year: 2026
     month: 12
-    url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper/main.pdf"
+    doi: "10.5281/zenodo.25675432"
+    url: "https://doi.org/10.5281/zenodo.25675432"
     repository-code: "https://github.com/leo-gan/binary-optimizers"
     notes: "Part I manuscript PDF: paper/main.pdf"
   - type: unpublished
@@ -35,9 +40,11 @@ references:
     authors:
       - family-names: "Ganeline"
         given-names: "Leonid"
+        orcid: "https://orcid.org/0009-0003-4295-4443"
     year: 2026
     month: 12
-    url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v021/main.pdf"
+    doi: "10.5281/zenodo.25675453"
+    url: "https://doi.org/10.5281/zenodo.25675453"
     repository-code: "https://github.com/leo-gan/binary-optimizers"
     notes: "Part II manuscript PDF: paper_v021/main.pdf"
   - type: unpublished
@@ -45,8 +52,10 @@ references:
     authors:
       - family-names: "Ganeline"
         given-names: "Leonid"
+        orcid: "https://orcid.org/0009-0003-4295-4443"
     year: 2026
     month: 12
-    url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v022/main.pdf"
+    doi: "10.5281/zenodo.25675455"
+    url: "https://doi.org/10.5281/zenodo.25675455"
     repository-code: "https://github.com/leo-gan/binary-optimizers"
     notes: "Part III manuscript PDF: paper_v022/main.pdf"

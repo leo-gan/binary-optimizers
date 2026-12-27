@@ -29,12 +29,12 @@ Tim Dettmers, Mike Lewis, Sam Shleifer, and Luke Zettlemoyer.
 \bibitem{ganeline2026secondmoment}
 Leonid Ganeline.
 \newblock Second-moment error diffusion: Latent-free 1.60-bit ternary training at 2.24 bytes per linear parameter under measured peak {PyTorch} memory.
-\newblock Companion manuscript, \url{https://github.com/leo-gan/binary-optimizers}, 2026.
+\newblock Companion manuscript (Part~I), Zenodo preprint, DOI: \url{https://doi.org/10.5281/zenodo.25675432}; code: \url{https://github.com/leo-gan/binary-optimizers}, 2026.
 
 \bibitem{ganeline2026unified1b}
 Leonid Ganeline.
 \newblock Unified-1b: Training ternary language models with 1.03 bytes per linear parameter.
-\newblock Companion manuscript, \url{https://github.com/leo-gan/binary-optimizers}, 2026.
+\newblock Companion manuscript (Part~II), Zenodo preprint, DOI: \url{https://doi.org/10.5281/zenodo.25675453}; code: \url{https://github.com/leo-gan/binary-optimizers}, 2026.
 
 \bibitem{gupta2015deep}
 Suyog Gupta, Ankur Agrawal, Kailash Gopalakrishnan, and Pritish Narayanan.
