@@ -5,8 +5,11 @@ title: "Unified-1B: Training Ternary Language Models with 1.03 Bytes per Linear 
 authors:
   - family-names: "Ganeline"
     given-names: "Leonid"
+    orcid: "https://orcid.org/0009-0003-4295-4443"
+license: "CC-BY-4.0"
+doi: "10.5281/zenodo.25675453"
 repository-code: "https://github.com/leo-gan/binary-optimizers"
-url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v021/main.pdf"
+url: "https://doi.org/10.5281/zenodo.25675453"
 date-released: 2026-12-26
 preferred-citation:
   type: unpublished
@@ -14,8 +17,10 @@ preferred-citation:
   authors:
     - family-names: "Ganeline"
       given-names: "Leonid"
+      orcid: "https://orcid.org/0009-0003-4295-4443"
   year: 2026
   month: 12
-  url: "https://github.com/leo-gan/binary-optimizers/blob/master/paper_v021/main.pdf"
+  doi: "10.5281/zenodo.25675453"
+  url: "https://doi.org/10.5281/zenodo.25675453"
   repository-code: "https://github.com/leo-gan/binary-optimizers"
   notes: "Part II manuscript PDF: paper_v021/main.pdf"
