@@ -412,8 +412,12 @@ def run_one(spec: dict[str, Any], timeout_s: int, env: dict[str, str]) -> dict[s
     ]
     if spec["int8_checkpoint"]:
         cmd.append("--int8-checkpoint")
+    if spec.get("tied_emb"):
+        cmd.append("--tied-emb")
     if spec["tied_adafactor_emb"]:
         cmd.append("--tied-adafactor-emb")
+    if spec.get("micro_beta2_scale"):
+        cmd.append("--micro-beta2-scale")
 
     t0 = time.monotonic()
     try:

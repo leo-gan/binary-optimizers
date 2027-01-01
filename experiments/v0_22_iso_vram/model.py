@@ -20,6 +20,7 @@ from experiments.v0_21_nextgen_ternary.model import (
 )
 from experiments.v0_22_iso_vram.layers import (
     BF16AdafactorTritonLinear,
+    BlockwiseAdamW8bit,
     FusedLinear,
     TernarySTEAdamWLinear,
     TiedBF16AdafactorEmbedding,
@@ -29,8 +30,10 @@ from experiments.v0_22_iso_vram.layers import (
 VALID_MODES = (
     "bf16_adamw",
     "ternary_ste_adamw",
+    "bf16_adam8bit",
     "bf16_adafactor",
     "unified_1b",
+    "hybrid_u1b_emb8bit",
 )
 
 
@@ -54,6 +57,7 @@ class IsoVRAMGPTConfig:
     n_heads: int = 8
     ffn_dim: int | None = None
     mode: str = "unified_1b"
+    block_beta2: float = 0.95
     d_clip: float | None = 1.0
     weight_decay: float = 0.01
     grad_checkpoint: bool = True
@@ -74,13 +78,14 @@ def make_block_linear(
     *,
     mode: str,
     alpha_scale: float = 1.0,
+    beta2: float = 0.95,
     d_clip: float | None = 1.0,
     use_triton: bool = True,
     weight_decay: float = 0.01,
     seed: int,
 ) -> nn.Module:
     init_std = 0.02 * float(alpha_scale)
-    if mode == "bf16_adamw":
+    if mode in ("bf16_adamw", "bf16_adam8bit"):
         lin = nn.Linear(in_features, out_features, bias=False)
         gen = torch.Generator(device="cpu").manual_seed(seed)
         with torch.no_grad():
@@ -93,16 +98,18 @@ def make_block_linear(
             in_features,
             out_features,
             init_std=init_std,
+            beta2=beta2,
             d_clip=d_clip,
             weight_decay=weight_decay,
             use_triton=use_triton,
             seed=seed,
         )
-    if mode == "unified_1b":
+    if mode in ("unified_1b", "hybrid_u1b_emb8bit"):
         lin = UnifiedInt8AdafactorLinear(
             in_features,
             out_features,
             z_max=1.5,
+            beta2=beta2,
             d_clip=d_clip,
             alpha_scale=alpha_scale,
             seed=seed,
@@ -122,6 +129,7 @@ class _IsoAttention(nn.Module):
         out_scale = 1.0 / math.sqrt(2.0 * cfg.n_layers) if cfg.residual_depth_init else 1.0
         kw: dict[str, Any] = dict(
             mode=cfg.mode,
+            beta2=cfg.block_beta2,
             d_clip=cfg.d_clip,
             use_triton=cfg.use_triton,
             weight_decay=cfg.weight_decay,
@@ -152,6 +160,7 @@ class _IsoSwiGLU(nn.Module):
         out_scale = 1.0 / math.sqrt(2.0 * cfg.n_layers) if cfg.residual_depth_init else 1.0
         kw: dict[str, Any] = dict(
             mode=cfg.mode,
+            beta2=cfg.block_beta2,
             d_clip=cfg.d_clip,
             use_triton=cfg.use_triton,
             weight_decay=cfg.weight_decay,
@@ -193,10 +202,20 @@ class IsoVRAMGPT(nn.Module):
             raise ValueError(f"Unknown mode {cfg.mode!r}; expected one of {VALID_MODES}")
         self.cfg = cfg
 
+        if cfg.mode == "hybrid_u1b_emb8bit":
+            if cfg.tied_adafactor_emb:
+                raise ValueError(
+                    "hybrid_u1b_emb8bit uses tied 8-bit AdamW embeddings, not tied_adafactor_emb=True"
+                )
+            tie_standard = True
+        else:
+            tie_standard = bool(cfg.tied_emb)
+
         if cfg.tied_adafactor_emb:
             self.tied_emb: TiedBF16AdafactorEmbedding | None = TiedBF16AdafactorEmbedding(
                 cfg.vocab_size,
                 cfg.d_model,
+                beta2=cfg.block_beta2,
                 d_clip=cfg.d_clip,
                 use_triton=cfg.use_triton,
                 seed=cfg.seed,
@@ -212,7 +231,7 @@ class IsoVRAMGPT(nn.Module):
                     torch.randn(self.tok_emb.weight.shape, generator=gen) * 0.02
                 )
             self.lm_head = nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
-            if cfg.tied_emb:
+            if tie_standard:
                 self.lm_head.weight = self.tok_emb.weight
             else:
                 with torch.no_grad():
@@ -292,7 +311,7 @@ class IsoVRAMGPT(nn.Module):
     @torch.no_grad()
     def mean_sparsity(self) -> float | None:
         """Fraction of zero trits across block layers for ternary modes, else None."""
-        if self.cfg.mode == "unified_1b":
+        if self.cfg.mode in ("unified_1b", "hybrid_u1b_emb8bit"):
             zeros = 0
             total = 0
             for layer in self.fused_layers():
@@ -366,10 +385,12 @@ def build_iso_vram_model(
     *,
     lr_main: float,
     lr_aux: float = 1e-3,
+    lr_emb: float | None = None,
     device: torch.device,
 ) -> tuple[IsoVRAMGPT, torch.optim.Optimizer]:
     model = IsoVRAMGPT(cfg).to(device)
-    if cfg.mode in ("bf16_adamw", "ternary_ste_adamw"):
+    use_fused = device.type == "cuda"
+    if cfg.mode in ("bf16_adamw", "ternary_ste_adamw", "bf16_adam8bit"):
         decay_params = [p for p in model.parameters() if p.ndim >= 2]
         nodecay_params = [p for p in model.parameters() if p.ndim < 2]
         groups: list[dict[str, Any]] = []
@@ -377,70 +398,158 @@ def build_iso_vram_model(
             groups.append({"params": decay_params, "weight_decay": float(cfg.weight_decay)})
         if nodecay_params:
             groups.append({"params": nodecay_params, "weight_decay": 0.0})
-        aux_opt: torch.optim.Optimizer = torch.optim.AdamW(
-            groups, lr=float(lr_main), betas=(0.9, 0.95)
-        )
+        if cfg.mode == "bf16_adam8bit":
+            aux_opt: torch.optim.Optimizer = BlockwiseAdamW8bit(
+                groups, lr=float(lr_main), betas=(0.9, 0.95)
+            )
+        else:
+            aux_opt = torch.optim.AdamW(
+                groups, lr=float(lr_main), betas=(0.9, 0.95), fused=use_fused
+            )
+    elif cfg.mode == "hybrid_u1b_emb8bit":
+        assert model.tok_emb is not None
+        emb_param = model.tok_emb.weight
+        seen: set[int] = {id(emb_param)}
+        other_params: list[nn.Parameter] = []
+        for p in model.parameters():
+            if id(p) not in seen:
+                seen.add(id(p))
+                other_params.append(p)
+        emb_lr = float(lr_emb if lr_emb is not None else lr_aux)
+        groups = [
+            {"params": [emb_param], "lr": emb_lr, "weight_decay": 0.0, "role": "emb"},
+        ]
+        if other_params:
+            groups.append(
+                {"params": other_params, "lr": float(lr_aux), "weight_decay": 0.0, "role": "aux"}
+            )
+        aux_opt = BlockwiseAdamW8bit(groups, lr=float(lr_aux), betas=(0.9, 0.95))
+        model.set_layer_lr(lr_main)
     else:
         aux_opt = torch.optim.AdamW(
-            model.parameters(), lr=float(lr_aux), betas=(0.9, 0.95), weight_decay=0.0
+            model.parameters(),
+            lr=float(lr_aux),
+            betas=(0.9, 0.95),
+            weight_decay=0.0,
+            fused=use_fused,
         )
-        emb_lr = lr_aux if cfg.mode == "unified_1b" else lr_main
+        emb_lr = lr_emb if lr_emb is not None else (lr_aux if cfg.mode == "unified_1b" else lr_main)
         model.set_layer_lr(lr_main, emb_lr=emb_lr)
     return model, aux_opt
 
 
-def measure_iso_vram_memory(model: IsoVRAMGPT, aux_opt: torch.optim.Optimizer) -> dict[str, Any]:
-    """Measure exact live persistent bytes for transformer linear blocks and whole model."""
-    opt_state = aux_opt.state
-    param_bytes = sum(p.numel() * p.element_size() for p in model.parameters())
-    buffer_bytes = sum(
-        b.numel() * b.element_size()
-        for name, b in model.named_buffers()
-        if name not in ("rope_cos", "rope_sin")
-    )
-    opt_bytes = sum(
+def _tensor_opt_state_bytes(opt_state: dict[Any, Any], param: torch.Tensor) -> int:
+    st = opt_state.get(param, {})
+    return sum(
         v.numel() * v.element_size()
-        for st in opt_state.values()
         for v in st.values()
         if isinstance(v, torch.Tensor)
     )
-    total_bytes = param_bytes + buffer_bytes + opt_bytes
 
+
+def measure_iso_vram_memory(model: IsoVRAMGPT, aux_opt: torch.optim.Optimizer) -> dict[str, Any]:
+    """Measure exact deduplicated live persistent bytes split into linear, embedding, and aux."""
+    opt_state = aux_opt.state
+
+    linear_mods = model.block_linears()
+    linear_param_ids: set[int] = set()
+    linear_buf_ids: set[int] = set()
     n_linear_params = 0
-    linear_bytes = 0
-    for mod in model.block_linears():
+    for mod in linear_mods:
         if isinstance(mod, (nn.Linear, TernarySTEAdamWLinear)):
             n_linear_params += mod.weight.numel()
-            linear_bytes += mod.weight.numel() * mod.weight.element_size()
-            st = opt_state.get(mod.weight, {})
-            for v in st.values():
-                if isinstance(v, torch.Tensor):
-                    linear_bytes += v.numel() * v.element_size()
         else:
             n_linear_params += mod.num_connections()
-            for p in mod.parameters():
-                linear_bytes += p.numel() * p.element_size()
-                st = opt_state.get(p, {})
-                for v in st.values():
-                    if isinstance(v, torch.Tensor):
-                        linear_bytes += v.numel() * v.element_size()
-            for b in mod.buffers():
-                linear_bytes += b.numel() * b.element_size()
+        for p in mod.parameters():
+            linear_param_ids.add(id(p))
+        for b in mod.buffers():
+            linear_buf_ids.add(id(b))
 
-    if model.cfg.mode in ("bf16_adamw", "ternary_ste_adamw"):
-        non_block_params = sum(p.numel() for p in model.parameters()) - n_linear_params
-        if model.tied_emb is not None:
-            non_block_params += model.tied_emb.num_connections()
-    else:
-        non_block_params = sum(p.numel() for p in model.parameters())
-        if model.tied_emb is not None:
-            non_block_params += model.tied_emb.num_connections()
-    n_total_params = n_linear_params + non_block_params
+    emb_mods: list[nn.Module] = []
+    if model.tied_emb is not None:
+        emb_mods.append(model.tied_emb)
+    if model.tok_emb is not None:
+        emb_mods.append(model.tok_emb)
+    if model.lm_head is not None:
+        emb_mods.append(model.lm_head)
+
+    emb_param_ids: set[int] = set()
+    emb_buf_ids: set[int] = set()
+    n_embedding_params = 0
+    for mod in emb_mods:
+        if isinstance(mod, TiedBF16AdafactorEmbedding):
+            n_embedding_params += mod.num_connections()
+        else:
+            for p in mod.parameters():
+                if id(p) not in emb_param_ids:
+                    n_embedding_params += p.numel()
+        for p in mod.parameters():
+            emb_param_ids.add(id(p))
+        for b in mod.buffers():
+            emb_buf_ids.add(id(b))
+
+    linear_bytes = 0
+    emb_bytes = 0
+    aux_bytes = 0
+    n_aux_params = 0
+
+    seen_params: set[int] = set()
+    for p in model.parameters():
+        pid = id(p)
+        if pid in seen_params:
+            continue
+        seen_params.add(pid)
+        nb = p.numel() * p.element_size() + _tensor_opt_state_bytes(opt_state, p)
+        if pid in linear_param_ids:
+            linear_bytes += nb
+        elif pid in emb_param_ids:
+            emb_bytes += nb
+        else:
+            aux_bytes += nb
+            n_aux_params += p.numel()
+
+    seen_bufs: set[int] = set()
+    for name, b in model.named_buffers():
+        if name in ("rope_cos", "rope_sin"):
+            continue
+        bid = id(b)
+        if bid in seen_bufs:
+            continue
+        seen_bufs.add(bid)
+        nb = b.numel() * b.element_size()
+        if bid in linear_buf_ids:
+            linear_bytes += nb
+        elif bid in emb_buf_ids:
+            emb_bytes += nb
+        else:
+            aux_bytes += nb
+
+    total_bytes = linear_bytes + emb_bytes + aux_bytes
+    # Include scale/anchor params owned by linear/emb modules in n_aux_params only if not already counted.
+    n_total_params = n_linear_params + n_embedding_params + n_aux_params
+    for p in model.parameters():
+        if id(p) in linear_param_ids:
+            # Exclude dense nn.Linear / STE weight already counted in n_linear_params.
+            if p.ndim < 2 or not any(
+                isinstance(m, (nn.Linear, TernarySTEAdamWLinear)) and m.weight is p
+                for m in linear_mods
+            ):
+                n_total_params += p.numel()
+        elif id(p) in emb_param_ids and model.tied_emb is not None and p.ndim == 0:
+            # Scalar autograd anchor on TiedBF16AdafactorEmbedding.
+            n_total_params += p.numel()
 
     return {
         "n_linear_params": int(n_linear_params),
+        "n_embedding_params": int(n_embedding_params),
+        "n_aux_params": int(n_aux_params),
         "n_total_params": int(n_total_params),
         "linear_persistent_bytes": int(linear_bytes),
+        "linear_persistent_mib": round(linear_bytes / (1024 * 1024), 3),
+        "embedding_persistent_bytes": int(emb_bytes),
+        "embedding_persistent_mib": round(emb_bytes / (1024 * 1024), 3),
+        "aux_persistent_bytes": int(aux_bytes),
+        "aux_persistent_mib": round(aux_bytes / (1024 * 1024), 3),
         "persistent_bytes": int(total_bytes),
         "persistent_mib": round(total_bytes / (1024 * 1024), 3),
         "bytes_per_linear_param": round(linear_bytes / max(1, n_linear_params), 4),
@@ -449,8 +558,11 @@ def measure_iso_vram_memory(model: IsoVRAMGPT, aux_opt: torch.optim.Optimizer) -
 
 
 def make_geometry_ladder() -> list[dict[str, int]]:
-    """Monotonic ladder of Pre-Norm GPT architectures from ~14M to ~6.8B linear params."""
+    """Monotonic ladder of Pre-Norm GPT architectures from ~4.8M to ~6.8B linear params."""
     specs: list[tuple[int, int, int]] = [
+        (6, 256, 4),      # ~4.8M (V=32k compact tier)
+        (6, 320, 5),      # ~7.6M
+        (6, 384, 6),      # ~10.6M
         (8, 384, 6),      # ~14.2M (v0.21 small)
         (8, 448, 7),      # ~19.3M
         (10, 448, 7),     # ~24.2M

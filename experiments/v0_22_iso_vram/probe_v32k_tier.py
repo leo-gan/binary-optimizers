@@ -45,10 +45,12 @@ CANDIDATES: list[tuple[int, int, int]] = [
 ]
 
 MODES: list[dict[str, Any]] = [
-    {"mode": "bf16_adamw", "tied_emb": True, "tied_adafactor_emb": False},
-    {"mode": "ternary_ste_adamw", "tied_emb": True, "tied_adafactor_emb": False},
-    {"mode": "bf16_adafactor", "tied_emb": False, "tied_adafactor_emb": True},
-    {"mode": "unified_1b", "tied_emb": False, "tied_adafactor_emb": True},
+    {"mode": "bf16_adamw", "tied_emb": True, "tied_adafactor_emb": False, "micro_beta2_scale": False},
+    {"mode": "ternary_ste_adamw", "tied_emb": True, "tied_adafactor_emb": False, "micro_beta2_scale": False},
+    {"mode": "bf16_adam8bit", "tied_emb": True, "tied_adafactor_emb": False, "micro_beta2_scale": False},
+    {"mode": "bf16_adafactor", "tied_emb": False, "tied_adafactor_emb": True, "micro_beta2_scale": True},
+    {"mode": "unified_1b", "tied_emb": False, "tied_adafactor_emb": True, "micro_beta2_scale": True},
+    {"mode": "hybrid_u1b_emb8bit", "tied_emb": True, "tied_adafactor_emb": False, "micro_beta2_scale": True},
 ]
 
 
@@ -121,6 +123,8 @@ def run_one(
         cmd.append("--tied-emb")
     if spec["tied_adafactor_emb"]:
         cmd.append("--tied-adafactor-emb")
+    if spec.get("micro_beta2_scale"):
+        cmd.append("--micro-beta2-scale")
 
     t0 = time.monotonic()
     try:

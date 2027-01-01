@@ -54,6 +54,64 @@ def load_bpe_memmap_splits(
     return train_mm, val_mm, test_mm, meta
 
 
+class NonOverlappingBatchSampler:
+    """Deterministic seed-shuffled, non-overlapping sequence-chunk epoch sampler."""
+
+    def __init__(
+        self,
+        data: np.ndarray | np.memmap,
+        batch_size: int,
+        seq_len: int,
+        seed: int = 42,
+    ) -> None:
+        self.data = data
+        self.batch_size = int(batch_size)
+        self.seq_len = int(seq_len)
+        self.n_chunks = (len(data) - 1) // self.seq_len
+        if self.n_chunks < 1:
+            raise ValueError(
+                f"Data length {len(data)} is too short for seq_len={self.seq_len}"
+            )
+        self.rng = np.random.default_rng(seed)
+        self._order = self.rng.permutation(self.n_chunks).astype(np.int64)
+        self._pos = 0
+        self.chunks_served = 0
+        self.epochs_completed = 0
+
+    def next_indices(self) -> np.ndarray:
+        out = np.empty(self.batch_size, dtype=np.int64)
+        filled = 0
+        while filled < self.batch_size:
+            rem = self.n_chunks - self._pos
+            if rem <= 0:
+                self.epochs_completed += 1
+                self._order = self.rng.permutation(self.n_chunks).astype(np.int64)
+                self._pos = 0
+                rem = self.n_chunks
+            take = min(rem, self.batch_size - filled)
+            out[filled : filled + take] = self._order[self._pos : self._pos + take]
+            self._pos += take
+            filled += take
+        self.chunks_served += self.batch_size
+        return out
+
+    def next_batch(self, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+        starts = self.next_indices() * self.seq_len
+        offsets = starts[:, None] + np.arange(self.seq_len + 1, dtype=np.int64)[None, :]
+        chunk = torch.from_numpy(np.asarray(self.data[offsets], dtype=np.int64))
+        x = chunk[:, :-1].to(device=device, non_blocking=True)
+        y = chunk[:, 1:].to(device=device, non_blocking=True)
+        return x, y
+
+    @property
+    def unique_tokens_seen(self) -> int:
+        return min(self.chunks_served, self.n_chunks) * self.seq_len
+
+    @property
+    def epochs_seen(self) -> float:
+        return self.chunks_served / float(max(1, self.n_chunks))
+
+
 def train_macro_step(
     model: IsoVRAMGPT,
     aux_opt: torch.optim.Optimizer,
@@ -68,10 +126,18 @@ def train_macro_step(
 ) -> float:
     """Execute one macro-step over x_full/y_full with optional fractional micro-batching (Idea B)."""
     aux_opt.zero_grad(set_to_none=True)
-    is_adamw_mode = model.cfg.mode in ("bf16_adamw", "ternary_ste_adamw")
-    if is_adamw_mode:
+    is_full_opt_mode = model.cfg.mode in ("bf16_adamw", "ternary_ste_adamw", "bf16_adam8bit")
+    is_hybrid_mode = model.cfg.mode == "hybrid_u1b_emb8bit"
+    if is_full_opt_mode:
         for pg in aux_opt.param_groups:
             pg["lr"] = lr_main_cur
+    elif is_hybrid_mode:
+        for pg in aux_opt.param_groups:
+            if pg.get("role") == "emb":
+                pg["lr"] = lr_emb_cur if lr_emb_cur is not None else lr_aux_cur
+            else:
+                pg["lr"] = lr_aux_cur
+        model.set_layer_lr(lr_main_cur / float(micro_steps))
     else:
         for pg in aux_opt.param_groups:
             pg["lr"] = lr_aux_cur
@@ -109,7 +175,7 @@ def train_macro_step(
         loss_sum += float(loss.item())
         del logits, loss
 
-    if is_adamw_mode:
+    if is_full_opt_mode or is_hybrid_mode:
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
     aux_opt.step()
     model.clamp_alphas_(1e-4)
@@ -132,6 +198,9 @@ def run_iso_vram_arm(
     lr_aux: float = 1e-3,
     lr_emb: float | None = None,
     lr_min_ratio: float = 0.1,
+    beta2: float = 0.95,
+    micro_beta2_scale: bool = False,
+    non_overlapping: bool = True,
     d_clip: float | None = 1.0,
     weight_decay: float = 0.01,
     warmup_steps: int = 125,
@@ -157,6 +226,12 @@ def run_iso_vram_arm(
     """Train one arm cleanly with exact token-sequence parity across micro_steps and Idea A schedule."""
     set_seed(seed)
     rng = np.random.default_rng(seed)
+    b_eff = batch_size * micro_steps
+    block_beta2 = (
+        float(beta2) ** (1.0 / float(micro_steps))
+        if (micro_beta2_scale and micro_steps > 1)
+        else float(beta2)
+    )
     cfg = IsoVRAMGPTConfig(
         vocab_size=vocab_size,
         seq_len=seq_len,
@@ -164,6 +239,7 @@ def run_iso_vram_arm(
         d_model=d_model,
         n_heads=n_heads,
         mode=mode,
+        block_beta2=block_beta2,
         d_clip=d_clip,
         weight_decay=weight_decay,
         grad_checkpoint=grad_checkpoint,
@@ -174,7 +250,14 @@ def run_iso_vram_arm(
         tied_adafactor_emb=tied_adafactor_emb,
         seed=seed,
     )
-    model, aux_opt = build_iso_vram_model(cfg, lr_main=lr_main, lr_aux=lr_aux, device=device)
+    model, aux_opt = build_iso_vram_model(
+        cfg, lr_main=lr_main, lr_aux=lr_aux, lr_emb=lr_emb, device=device
+    )
+    sampler: NonOverlappingBatchSampler | None = (
+        NonOverlappingBatchSampler(train_data, b_eff, seq_len, seed=seed)
+        if non_overlapping
+        else None
+    )
 
     rne_switch_step: int | None
     if rne_switch_frac < 0.0:
@@ -191,7 +274,6 @@ def run_iso_vram_arm(
         torch.cuda.synchronize(device)
         torch.cuda.reset_peak_memory_stats(device)
 
-    b_eff = batch_size * micro_steps
     init_bpc = evaluate_bpc(
         model,
         val_data,
@@ -220,7 +302,10 @@ def run_iso_vram_arm(
 
         is_eval = (step % eval_every == 0) or (step == steps)
         factor = cosine_lr_factor(step, steps, warmup_steps, min_ratio=lr_min_ratio)
-        x_full, y_full = sample_batch(train_data, b_eff, seq_len, rng, device)
+        if sampler is not None:
+            x_full, y_full = sampler.next_batch(device)
+        else:
+            x_full, y_full = sample_batch(train_data, b_eff, seq_len, rng, device)
 
         if is_eval:
             model.set_record_step_stats(True)
@@ -327,10 +412,16 @@ def run_iso_vram_arm(
         "seq_len": seq_len,
         "vocab_size": vocab_size,
         "tokens": steps * b_eff * seq_len,
+        "sampler": "non_overlapping_epoch" if non_overlapping else "random_with_replacement",
+        "unique_tokens_seen": sampler.unique_tokens_seen if sampler is not None else None,
+        "epochs_seen": round(sampler.epochs_seen, 4) if sampler is not None else None,
         "lr_main": lr_main,
         "lr_aux": lr_aux,
         "lr_emb": lr_emb,
         "lr_min_ratio": lr_min_ratio,
+        "beta2": float(beta2),
+        "block_beta2": round(block_beta2, 6),
+        "micro_beta2_scale": bool(micro_beta2_scale),
         "d_clip": d_clip,
         "weight_decay": weight_decay,
         "warmup_steps": warmup_steps,
@@ -398,6 +489,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--lr-aux", type=float, default=1e-3)
     p.add_argument("--lr-emb", type=float, default=None)
     p.add_argument("--lr-min-ratio", type=float, default=0.1)
+    p.add_argument("--beta2", type=float, default=0.95)
+    p.add_argument("--micro-beta2-scale", action="store_true")
+    p.add_argument("--legacy-random-sampling", action="store_true")
     p.add_argument("--weight-decay", type=float, default=0.01)
     p.add_argument("--warmup-steps", type=int, default=125)
     p.add_argument("--eval-every", type=int, default=250)
@@ -450,6 +544,9 @@ def main(argv: list[str] | None = None) -> int:
         lr_aux=args.lr_aux,
         lr_emb=args.lr_emb,
         lr_min_ratio=args.lr_min_ratio,
+        beta2=args.beta2,
+        micro_beta2_scale=bool(args.micro_beta2_scale),
+        non_overlapping=not bool(args.legacy_random_sampling),
         weight_decay=args.weight_decay,
         warmup_steps=args.warmup_steps,
         eval_every=args.eval_every,

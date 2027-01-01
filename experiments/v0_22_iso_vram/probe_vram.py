@@ -77,7 +77,7 @@ def get_host_mem_available_mib() -> float:
 
 def estimate_cpu_init_mib(mode: str, n_linear_params: int, vocab_size: int, d_model: int) -> float:
     """Conservative upper bound on CPU RAM required during sequential layer init before .to(cuda)."""
-    if mode in ("bf16_adamw", "ternary_ste_adamw"):
+    if mode in ("bf16_adamw", "ternary_ste_adamw", "bf16_adam8bit"):
         w_bytes = n_linear_params * 4.0
     elif mode == "bf16_adafactor":
         w_bytes = n_linear_params * 2.0
@@ -94,7 +94,12 @@ def run_worker(args: argparse.Namespace) -> int:
     torch.cuda.manual_seed_all(42)
     torch.cuda.reset_peak_memory_stats(device)
 
-    lr_main = 0.03 if args.mode == "unified_1b" else 4e-4
+    lr_main = 0.03 if args.mode in ("unified_1b", "hybrid_u1b_emb8bit") else 4e-4
+    block_beta2 = (
+        0.95 ** (1.0 / float(args.micro_steps))
+        if (args.micro_beta2_scale and args.micro_steps > 1)
+        else 0.95
+    )
     try:
         cfg = IsoVRAMGPTConfig(
             vocab_size=args.vocab_size,
@@ -103,6 +108,7 @@ def run_worker(args: argparse.Namespace) -> int:
             d_model=args.d_model,
             n_heads=args.n_heads,
             mode=args.mode,
+            block_beta2=block_beta2,
             grad_checkpoint=True,
             int8_checkpoint=bool(args.int8_checkpoint),
             use_triton=True,
@@ -120,7 +126,7 @@ def run_worker(args: argparse.Namespace) -> int:
         def do_macro_step() -> None:
             aux_opt.zero_grad(set_to_none=True)
             k_micro = args.micro_steps
-            if args.mode in ("unified_1b", "bf16_adafactor"):
+            if args.mode in ("unified_1b", "bf16_adafactor", "hybrid_u1b_emb8bit"):
                 model.set_layer_lr(lr_main / k_micro)
             for _ in range(k_micro):
                 with torch.amp.autocast("cuda", dtype=torch.bfloat16):
@@ -131,13 +137,14 @@ def run_worker(args: argparse.Namespace) -> int:
                     )
                 loss.backward()
                 del logits, loss
+            if args.mode in ("bf16_adamw", "ternary_ste_adamw", "bf16_adam8bit", "hybrid_u1b_emb8bit"):
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             aux_opt.step()
 
         # Step 0: warmup, JIT Triton kernels, and trigger lazy AdamW state allocation.
         do_macro_step()
         torch.cuda.synchronize(device)
 
-        # Reset peaks? No, measure full live peak including steady-state optimizer step.
         step_times_ms: list[float] = []
         for _ in range(3):
             start_ev = torch.cuda.Event(enable_timing=True)
@@ -153,6 +160,8 @@ def run_worker(args: argparse.Namespace) -> int:
         peak_reserved_mib = torch.cuda.max_memory_reserved(device) / (1024.0 * 1024.0)
         nvml_proc_mib = query_nvidia_smi_proc_mib()
         mem_info = measure_iso_vram_memory(model, aux_opt)
+        non_pers_alloc_mib = peak_alloc_mib - mem_info["persistent_mib"]
+        cuda_ctx_mib = (nvml_proc_mib - peak_reserved_mib) if nvml_proc_mib is not None else None
 
         payload: dict[str, Any] = {
             "status": "ok",
@@ -164,12 +173,16 @@ def run_worker(args: argparse.Namespace) -> int:
             "micro_steps": args.micro_steps,
             "seq_len": args.seq_len,
             "vocab_size": args.vocab_size,
+            "block_beta2": round(block_beta2, 6),
+            "micro_beta2_scale": bool(args.micro_beta2_scale),
             "int8_checkpoint": bool(args.int8_checkpoint),
             "tied_emb": bool(args.tied_emb),
             "tied_adafactor_emb": bool(args.tied_adafactor_emb),
             "peak_alloc_mib": round(peak_alloc_mib, 2),
             "peak_reserved_mib": round(peak_reserved_mib, 2),
             "nvml_proc_mib": round(nvml_proc_mib, 2) if nvml_proc_mib is not None else None,
+            "non_persistent_alloc_mib": round(non_pers_alloc_mib, 2),
+            "cuda_context_mib": round(cuda_ctx_mib, 2) if cuda_ctx_mib is not None else None,
             "step_ms_median": round(step_times_ms[1], 2),
             "step_ms_all": [round(t, 2) for t in step_times_ms],
             **mem_info,
@@ -190,42 +203,48 @@ def run_worker(args: argparse.Namespace) -> int:
 
 def define_arms() -> list[dict[str, Any]]:
     return [
-        # Byte-level enwik8 (V=256), standard caps
+        # Byte-level enwik8 (V=256), ALL with INT8-ckpt fairly and fused AdamW / 8-bit AdamW
         {
             "name": "bf16_adamw",
-            "label": "BF16 + AdamW (B=8, BF16-ckpt)",
-            "mode": "bf16_adamw",
-            "batch_size": 8,
-            "micro_steps": 1,
-            "seq_len": 512,
-            "vocab_size": 256,
-            "int8_checkpoint": False,
-            "tied_adafactor_emb": False,
-            "caps_mib": [512, 1024, 2048, 4096, 7300],
-        },
-        {
-            "name": "bf16_adamw_int8ckpt",
-            "label": "BF16 + AdamW (B=8, INT8-ckpt)",
+            "label": "BF16 + AdamW fused (B=8, INT8-ckpt)",
             "mode": "bf16_adamw",
             "batch_size": 8,
             "micro_steps": 1,
             "seq_len": 512,
             "vocab_size": 256,
             "int8_checkpoint": True,
+            "tied_emb": False,
             "tied_adafactor_emb": False,
-            "caps_mib": [2048, 4096, 7300],
+            "micro_beta2_scale": False,
+            "caps_mib": [640, 1024, 2048, 4096, 7300],
         },
         {
             "name": "ternary_ste_adamw",
-            "label": "Ternary STE + AdamW (B=8, BF16-ckpt)",
+            "label": "Ternary STE + AdamW fused (B=8, INT8-ckpt)",
             "mode": "ternary_ste_adamw",
             "batch_size": 8,
             "micro_steps": 1,
             "seq_len": 512,
             "vocab_size": 256,
-            "int8_checkpoint": False,
+            "int8_checkpoint": True,
+            "tied_emb": False,
             "tied_adafactor_emb": False,
-            "caps_mib": [512, 1024, 2048, 4096, 7300],
+            "micro_beta2_scale": False,
+            "caps_mib": [640, 1024, 2048, 4096, 7300],
+        },
+        {
+            "name": "bf16_adam8bit",
+            "label": "BF16 + 8-bit AdamW (B=8, INT8-ckpt)",
+            "mode": "bf16_adam8bit",
+            "batch_size": 8,
+            "micro_steps": 1,
+            "seq_len": 512,
+            "vocab_size": 256,
+            "int8_checkpoint": True,
+            "tied_emb": False,
+            "tied_adafactor_emb": False,
+            "micro_beta2_scale": False,
+            "caps_mib": [640, 1024, 2048, 4096, 7300],
         },
         {
             "name": "bf16_adafactor",
@@ -236,8 +255,10 @@ def define_arms() -> list[dict[str, Any]]:
             "seq_len": 512,
             "vocab_size": 256,
             "int8_checkpoint": True,
+            "tied_emb": False,
             "tied_adafactor_emb": False,
-            "caps_mib": [512, 1024, 2048, 4096, 7300],
+            "micro_beta2_scale": False,
+            "caps_mib": [640, 1024, 2048, 4096, 7300],
         },
         {
             "name": "unified_1b",
@@ -248,65 +269,122 @@ def define_arms() -> list[dict[str, Any]]:
             "seq_len": 512,
             "vocab_size": 256,
             "int8_checkpoint": True,
+            "tied_emb": False,
             "tied_adafactor_emb": False,
-            "caps_mib": [512, 1024, 2048, 4096, 7300],
+            "micro_beta2_scale": False,
+            "caps_mib": [640, 1024, 2048, 4096, 7300],
         },
         {
             "name": "unified_1b_micro2",
-            "label": "Unified-1B + Triton (B_micro=2x4, INT8-ckpt)",
+            "label": "Unified-1B + Triton (B_micro=2x4, beta2^(1/4), INT8-ckpt)",
             "mode": "unified_1b",
             "batch_size": 2,
             "micro_steps": 4,
             "seq_len": 512,
             "vocab_size": 256,
             "int8_checkpoint": True,
+            "tied_emb": False,
             "tied_adafactor_emb": False,
-            "caps_mib": [512, 1024, 2048, 4096, 7300],
+            "micro_beta2_scale": True,
+            "caps_mib": [640, 1024, 2048, 4096, 7300],
         },
-        # Realistic LLM vocabulary check (V=32,000, Idea F)
+        # Realistic LLM vocabulary check (V=32,000, ALL tied and B_micro=2x4 fairly)
         {
-            "name": "v32k_bf16_adamw",
-            "label": "V=32k BF16 + AdamW (B=2, untied, INT8-ckpt)",
+            "name": "v32k_bf16_adamw_tied",
+            "label": "V=32k BF16 + AdamW fused (B_micro=2x4, tied, INT8-ckpt)",
             "mode": "bf16_adamw",
             "batch_size": 2,
-            "micro_steps": 1,
+            "micro_steps": 4,
             "seq_len": 512,
             "vocab_size": 32000,
             "int8_checkpoint": True,
+            "tied_emb": True,
             "tied_adafactor_emb": False,
-            "caps_mib": [2048, 7300],
+            "micro_beta2_scale": False,
+            "caps_mib": [850, 7300],
+        },
+        {
+            "name": "v32k_ternary_ste_tied",
+            "label": "V=32k Ternary STE + AdamW fused (B_micro=2x4, tied, INT8-ckpt)",
+            "mode": "ternary_ste_adamw",
+            "batch_size": 2,
+            "micro_steps": 4,
+            "seq_len": 512,
+            "vocab_size": 32000,
+            "int8_checkpoint": True,
+            "tied_emb": True,
+            "tied_adafactor_emb": False,
+            "micro_beta2_scale": False,
+            "caps_mib": [850, 7300],
+        },
+        {
+            "name": "v32k_bf16_adam8bit_tied",
+            "label": "V=32k BF16 + 8-bit AdamW (B_micro=2x4, tied, INT8-ckpt)",
+            "mode": "bf16_adam8bit",
+            "batch_size": 2,
+            "micro_steps": 4,
+            "seq_len": 512,
+            "vocab_size": 32000,
+            "int8_checkpoint": True,
+            "tied_emb": True,
+            "tied_adafactor_emb": False,
+            "micro_beta2_scale": False,
+            "caps_mib": [850, 7300],
         },
         {
             "name": "v32k_bf16_adafactor_tied",
-            "label": "V=32k BF16 + AF + SR (B_micro=2x4, tied-AF)",
+            "label": "V=32k BF16 + AF + SR (B_micro=2x4, tied-AF, beta2^(1/4))",
             "mode": "bf16_adafactor",
             "batch_size": 2,
             "micro_steps": 4,
             "seq_len": 512,
             "vocab_size": 32000,
             "int8_checkpoint": True,
+            "tied_emb": False,
             "tied_adafactor_emb": True,
-            "caps_mib": [2048, 7300],
+            "micro_beta2_scale": True,
+            "caps_mib": [850, 7300],
         },
         {
             "name": "v32k_unified_1b_tied",
-            "label": "V=32k Unified-1B + Triton (B_micro=2x4, tied-AF)",
+            "label": "V=32k Unified-1B (B_micro=2x4, tied-AF, beta2^(1/4))",
             "mode": "unified_1b",
             "batch_size": 2,
             "micro_steps": 4,
             "seq_len": 512,
             "vocab_size": 32000,
             "int8_checkpoint": True,
+            "tied_emb": False,
             "tied_adafactor_emb": True,
-            "caps_mib": [2048, 7300],
+            "micro_beta2_scale": True,
+            "caps_mib": [850, 7300],
+        },
+        {
+            "name": "v32k_hybrid_u1b_emb8bit",
+            "label": "V=32k Hybrid U1B + 8-bit AdamW emb (B_micro=2x4, tied, beta2^(1/4))",
+            "mode": "hybrid_u1b_emb8bit",
+            "batch_size": 2,
+            "micro_steps": 4,
+            "seq_len": 512,
+            "vocab_size": 32000,
+            "int8_checkpoint": True,
+            "tied_emb": True,
+            "tied_adafactor_emb": False,
+            "micro_beta2_scale": True,
+            "caps_mib": [850, 7300],
         },
     ]
 
 
-def effective_mem_mib(res: dict[str, Any]) -> tuple[float, bool]:
+def effective_mem_mib(res: dict[str, Any], *, require_nvml: bool = False) -> tuple[float, bool]:
     """Return (measured_mib, used_nvml_flag)."""
     if res.get("nvml_proc_mib") is not None:
         return float(res["nvml_proc_mib"]), True
+    if require_nvml:
+        raise RuntimeError(
+            "Host NVML RSS unavailable (nvml_proc_mib is None) with --require-nvml enabled. "
+            "Run outside PID-namespaced sandbox so nvidia-smi can read process RSS."
+        )
     return float(res["peak_reserved_mib"]) + 160.0, False
 
 
@@ -317,6 +395,7 @@ def render_markdown(data: dict[str, Any]) -> str:
         f"- **GPU:** {data['gpu']}",
         f"- **PyTorch / Triton:** `{data['torch']}` / `{data['triton']}`",
         f"- **Allocator:** `PYTORCH_CUDA_ALLOC_CONF={data['alloc_conf']}`",
+        f"- **Strict host NVML:** `{data.get('require_nvml', False)}`",
         f"- **Probe protocol:** Fresh subprocess per `(arm, rung)`, 1 warmup + 3 CUDA-event timed macro-steps, `grad_checkpoint=True`, `seq_len=512`.",
         "",
     ]
@@ -330,24 +409,34 @@ def render_markdown(data: dict[str, Any]) -> str:
         lines.append(f"## {title}")
         lines.append("")
         lines.append(
-            "| Cap (MiB) | Method | Geometry (`L/d/H`) | Lin. Params | B/p (lin) | Pers (MiB) | Alloc (MiB) | Resv (MiB) | NVML (MiB) | ms/step | Est. 2.5k (h) | Est. 10k (h) |"
+            "| Cap (MiB) | Method | Geom (`L/d/H`) | Lin / Tot | Lin / Emb / Non-P (MiB) | Alloc (MiB) | Resv (MiB) | NVML (MiB) | First Fail | ms/step |"
         )
-        lines.append("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        lines.append("|---:|---|---|---:|---:|---:|---:|---:|---|---:|")
         for cap in caps:
             for name in arm_names:
                 fit = data["best_fits"].get(name, {}).get(str(cap))
+                fail = data.get("first_failing", {}).get(name, {}).get(str(cap))
                 if fit is None:
-                    lines.append(f"| {cap} | `{name}` | *no fit* | — | — | — | — | — | — | — | — | — |")
+                    fail_s = f"{fail['n_layers']}/{fail['d_model']} ({fail.get('nvml_proc_mib') or fail.get('status')})" if fail else "—"
+                    lines.append(f"| {cap} | `{name}` | *no fit* | — | — | — | — | — | {fail_s} | — |")
                     continue
                 geom = f"{fit['n_layers']}/{fit['d_model']}/{fit['n_heads']}"
                 nvml_str = f"{fit['nvml_proc_mib']:.0f}" if fit.get("nvml_proc_mib") is not None else "n/a*"
-                h_25 = (fit["step_ms_median"] * 2500.0) / 3_600_000.0
-                h_10 = (fit["step_ms_median"] * 10000.0) / 3_600_000.0
+                lin_mib = fit.get("linear_persistent_mib", 0.0)
+                emb_mib = fit.get("embedding_persistent_mib", 0.0)
+                non_p = fit.get("non_persistent_alloc_mib", fit["peak_alloc_mib"] - fit["persistent_mib"])
+                if fail is None:
+                    fail_s = "top"
+                elif fail.get("status") == "ok":
+                    fm = fail.get("nvml_proc_mib")
+                    fail_s = f"{fail['n_layers']}/{fail['d_model']} ({fm:.0f}M)" if fm is not None else f"{fail['n_layers']}/{fail['d_model']}"
+                else:
+                    fail_s = f"{fail['n_layers']}/{fail['d_model']} ({fail.get('status')})"
                 lines.append(
-                    f"| {cap} | `{name}` | `{geom}` | **{fmt_params(fit['n_linear_params'])}** | "
-                    f"{fit['bytes_per_linear_param']:.2f} | {fit['persistent_mib']:.1f} | "
+                    f"| {cap} | `{name}` | `{geom}` | **{fmt_params(fit['n_linear_params'])}** / {fmt_params(fit['n_total_params'])} | "
+                    f"{lin_mib:.1f} / {emb_mib:.1f} / {non_p:.1f} | "
                     f"{fit['peak_alloc_mib']:.1f} | {fit['peak_reserved_mib']:.1f} | {nvml_str} | "
-                    f"{fit['step_ms_median']:.1f} | {h_25:.2f} | {h_10:.2f} |"
+                    f"{fail_s} | {fit['step_ms_median']:.1f} |"
                 )
         lines.append("")
 
@@ -355,25 +444,28 @@ def render_markdown(data: dict[str, Any]) -> str:
         "1. Byte-Level `enwik8` (`V=256`) Max-Fitting Training Capacity",
         [
             "bf16_adamw",
-            "bf16_adamw_int8ckpt",
             "ternary_ste_adamw",
+            "bf16_adam8bit",
             "bf16_adafactor",
             "unified_1b",
             "unified_1b_micro2",
         ],
-        [512, 1024, 2048, 4096, 7300],
+        [640, 1024, 2048, 4096, 7300],
     )
     add_table(
-        "2. Realistic LLM Vocabulary Check (`V=32,000`, Idea F)",
+        "2. Subword LLM Vocabulary (`V=32,000`, all tied, `B_micro=2x4`)",
         [
-            "v32k_bf16_adamw",
+            "v32k_bf16_adamw_tied",
+            "v32k_ternary_ste_tied",
+            "v32k_bf16_adam8bit_tied",
             "v32k_bf16_adafactor_tied",
             "v32k_unified_1b_tied",
+            "v32k_hybrid_u1b_emb8bit",
         ],
-        [2048, 7300],
+        [850, 7300],
     )
     lines.append(
-        "*`n/a*` indicates NVML PID lookup returned empty; fallback `peak_reserved_mib + 160 MiB` was used against the cap.*"
+        "*`n/a*` indicates NVML PID lookup returned empty and `--require-nvml` was not set.*"
     )
     lines.append("")
     return "\n".join(lines)
@@ -442,8 +534,12 @@ def run_controller(args: argparse.Namespace) -> int:
         ]
         if arm["int8_checkpoint"]:
             cmd.append("--int8-checkpoint")
+        if arm.get("tied_emb"):
+            cmd.append("--tied-emb")
         if arm["tied_adafactor_emb"]:
             cmd.append("--tied-adafactor-emb")
+        if arm.get("micro_beta2_scale"):
+            cmd.append("--micro-beta2-scale")
 
         t0 = time.time()
         try:
@@ -487,16 +583,21 @@ def run_controller(args: argparse.Namespace) -> int:
     import triton
 
     best_fits: dict[str, dict[str, Any]] = {}
+    first_failing: dict[str, dict[str, Any]] = {}
     if OUT_JSON.exists() and not args.no_cache and args.only_arms:
         try:
-            best_fits = json.loads(OUT_JSON.read_text(encoding="utf-8")).get("best_fits", {})
+            old_data = json.loads(OUT_JSON.read_text(encoding="utf-8"))
+            best_fits = old_data.get("best_fits", {})
+            first_failing = old_data.get("first_failing", {})
         except (OSError, json.JSONDecodeError):
             best_fits = {}
+            first_failing = {}
 
     for arm in arms:
         name = arm["name"]
         print(f"\n=== Probing arm: {arm['label']} ===", flush=True)
         best_fits[name] = {}
+        first_failing[name] = {}
         # Binary search each cap in ascending order, carrying upper/lower bounds from previous cap.
         prev_best = 0
         for cap in sorted(arm["caps_mib"]):
@@ -507,15 +608,17 @@ def run_controller(args: argparse.Namespace) -> int:
             # Quick check lower bound first
             r_lo = probe_rung(arm, lo)
             if r_lo["status"] == "ok":
-                m_lo, _ = effective_mem_mib(r_lo)
+                m_lo, _ = effective_mem_mib(r_lo, require_nvml=args.require_nvml)
                 if m_lo <= cap:
                     best_res = r_lo
                     lo_search = lo + 1
                 else:
                     best_fits[name][str(cap)] = None
+                    first_failing[name][str(cap)] = r_lo
                     continue
             else:
                 best_fits[name][str(cap)] = None
+                first_failing[name][str(cap)] = r_lo
                 continue
 
             best_idx = lo
@@ -524,7 +627,7 @@ def run_controller(args: argparse.Namespace) -> int:
                 mid = (lo_search + hi_search) // 2
                 res = probe_rung(arm, mid)
                 if res["status"] == "ok":
-                    m_mid, _ = effective_mem_mib(res)
+                    m_mid, _ = effective_mem_mib(res, require_nvml=args.require_nvml)
                     if m_mid <= cap:
                         best_res = res
                         best_idx = mid
@@ -538,6 +641,8 @@ def run_controller(args: argparse.Namespace) -> int:
                     hi_search = mid - 1
 
             best_fits[name][str(cap)] = best_res
+            fail_res = probe_rung(arm, best_idx + 1) if (best_idx + 1 < len(ladder)) else None
+            first_failing[name][str(cap)] = fail_res
             prev_best = best_idx
             if best_res is not None:
                 print(
@@ -552,8 +657,10 @@ def run_controller(args: argparse.Namespace) -> int:
         "torch": torch.__version__,
         "triton": triton.__version__,
         "alloc_conf": alloc_conf,
+        "require_nvml": bool(args.require_nvml),
         "arms": arms,
         "best_fits": best_fits,
+        "first_failing": first_failing,
         "cache": cache,
     }
     OUT_JSON.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -576,6 +683,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--int8-checkpoint", action="store_true")
     p.add_argument("--tied-emb", action="store_true")
     p.add_argument("--tied-adafactor-emb", action="store_true")
+    p.add_argument("--micro-beta2-scale", action="store_true")
+    p.add_argument("--require-nvml", action="store_true")
     p.add_argument("--timeout-s", type=int, default=240)
     p.add_argument("--only-arms", type=str, default="")
     p.add_argument("--no-cache", action="store_true")

@@ -472,4 +472,297 @@ def test_tied_adafactor_emb_and_bpe_training() -> None:
     assert res_a["val_ppl"] > 0 and res_a["bytes_per_token"] == pytest.approx(4.0)
 
 
+def test_non_overlapping_batch_sampler() -> None:
+    import numpy as np
+
+    from experiments.v0_22_iso_vram.train import NonOverlappingBatchSampler
+
+    seq_len = 32
+    n_chunks = 20
+    data = np.arange(n_chunks * seq_len + 1, dtype=np.int64)
+
+    # Zero duplicate chunk indices within one full epoch
+    sampler = NonOverlappingBatchSampler(data, batch_size=4, seq_len=seq_len, seed=123)
+    seen_ep0: list[int] = []
+    for _ in range(n_chunks // 4):
+        idx = sampler.next_indices()
+        seen_ep0.extend(idx.tolist())
+    assert len(seen_ep0) == n_chunks
+    assert len(set(seen_ep0)) == n_chunks
+    assert sampler.unique_tokens_seen == n_chunks * seq_len
+    assert sampler.epochs_seen == pytest.approx(1.0)
+
+    # Multi-epoch wrap stays valid and records epochs_seen > 1
+    extra = sampler.next_indices()
+    assert extra.shape == (4,)
+    assert len(set(extra.tolist())) == 4
+    assert sampler.epochs_completed == 1
+    assert sampler.unique_tokens_seen == n_chunks * seq_len
+    assert sampler.epochs_seen == pytest.approx(1.2)
+
+    # Exact determinism and B=8, K=1 vs B_micro=2, K=4 batch parity
+    s1 = NonOverlappingBatchSampler(data, batch_size=8, seq_len=seq_len, seed=7)
+    s2 = NonOverlappingBatchSampler(data, batch_size=2 * 4, seq_len=seq_len, seed=7)
+    x1, y1 = s1.next_batch(torch.device("cpu"))
+    x2, y2 = s2.next_batch(torch.device("cpu"))
+    assert torch.equal(x1, x2) and torch.equal(y1, y2)
+    assert torch.equal(y1, x1 + 1)
+
+
+def test_blockwise_adamw_8bit_cpu_and_memory() -> None:
+    from experiments.v0_22_iso_vram.optim_8bit import BlockwiseAdamW8bit
+
+    # 1. Persistent memory ~6.03125 B/p on (512, 512) matrix; 1D param stays FP32
+    torch.manual_seed(0)
+    w_init = torch.randn(512, 512, dtype=torch.float32) * 0.02
+    b_init = torch.randn(512, dtype=torch.float32) * 0.01
+    p_8 = torch.nn.Parameter(w_init.clone())
+    b_8 = torch.nn.Parameter(b_init.clone())
+    opt_8 = BlockwiseAdamW8bit(
+        [
+            {"params": [p_8], "weight_decay": 0.01},
+            {"params": [b_8], "weight_decay": 0.0},
+        ],
+        lr=1e-2,
+        betas=(0.9, 0.95),
+        block_size=256,
+        chunk_blocks=128,
+    )
+    p_8.grad = torch.randn_like(p_8) * 0.1
+    b_8.grad = torch.randn_like(b_8) * 0.1
+    opt_8.step()
+
+    st_w = opt_8.state[p_8]
+    w_total_bytes = p_8.numel() * p_8.element_size() + sum(
+        v.numel() * v.element_size() for v in st_w.values() if isinstance(v, torch.Tensor)
+    )
+    bpp = w_total_bytes / p_8.numel()
+    assert bpp == pytest.approx(6.03125, abs=1e-5)
+
+    st_b = opt_8.state[b_8]
+    assert "exp_avg" in st_b and "exp_avg_sq" in st_b
+    assert st_b["exp_avg"].dtype == torch.float32
+
+    # 2. Close agreement with torch.optim.AdamW and finite convergence on toy regression
+    torch.manual_seed(11)
+    x = torch.randn(16, 256)
+    target = torch.randn(16, 64)
+    w0 = torch.randn(64, 256) * 0.1
+    p_ref = torch.nn.Parameter(w0.clone())
+    p_dut = torch.nn.Parameter(w0.clone())
+    opt_ref = torch.optim.AdamW([p_ref], lr=1e-2, betas=(0.9, 0.95), weight_decay=0.01)
+    opt_dut = BlockwiseAdamW8bit(
+        [p_dut], lr=1e-2, betas=(0.9, 0.95), weight_decay=0.01, block_size=256, chunk_blocks=16
+    )
+
+    init_loss = (x @ w0.t() - target).pow(2).mean().item()
+    for step in range(1, 16):
+        loss_ref = (x @ p_ref.t() - target).pow(2).mean()
+        opt_ref.zero_grad()
+        loss_ref.backward()
+        opt_ref.step()
+
+        loss_dut = (x @ p_dut.t() - target).pow(2).mean()
+        opt_dut.zero_grad()
+        loss_dut.backward()
+        opt_dut.step()
+        if step == 1:
+            assert (p_dut - p_ref).abs().max().item() < 1e-6
+
+    final_loss_ref = (x @ p_ref.t() - target).pow(2).mean().item()
+    final_loss_dut = (x @ p_dut.t() - target).pow(2).mean().item()
+    diff = (p_dut - p_ref).abs()
+    assert torch.isfinite(p_dut).all()
+    assert final_loss_dut < init_loss * 0.5
+    assert abs(final_loss_dut - final_loss_ref) < 0.05
+    assert diff.mean().item() < 5e-3
+    assert diff.quantile(0.99).item() < 0.02
+
+
+def test_bf16_adam8bit_and_hybrid_u1b_emb8bit_smoke() -> None:
+    import numpy as np
+
+    from experiments.v0_22_iso_vram.optim_8bit import BlockwiseAdamW8bit
+    from experiments.v0_22_iso_vram.train import run_iso_vram_arm, train_macro_step
+
+    rng = np.random.default_rng(2027)
+    train_data = rng.integers(0, 128, size=4096, dtype=np.uint16)
+    val_data = rng.integers(0, 128, size=1024, dtype=np.uint16)
+
+    # 1. Verify hybrid_u1b_emb8bit steps tok_emb ONCE per macro-step across K=4 micro-batches
+    cfg_h = IsoVRAMGPTConfig(
+        vocab_size=128,
+        seq_len=32,
+        n_layers=2,
+        d_model=64,
+        n_heads=4,
+        mode="hybrid_u1b_emb8bit",
+        block_beta2=0.95 ** 0.25,
+        use_triton=False,
+        seed=5,
+    )
+    model_h, opt_h = build_iso_vram_model(
+        cfg_h, lr_main=0.03, lr_aux=1e-3, lr_emb=2e-3, device=torch.device("cpu")
+    )
+    assert isinstance(opt_h, BlockwiseAdamW8bit)
+    assert model_h.tok_emb is not None and model_h.lm_head is not None
+    assert model_h.lm_head.weight is model_h.tok_emb.weight
+
+    x_full = torch.randint(0, 128, (8, 32))
+    y_full = torch.randint(0, 128, (8, 32))
+    train_macro_step(
+        model_h,
+        opt_h,
+        x_full,
+        y_full,
+        micro_steps=4,
+        lr_main_cur=0.03,
+        lr_aux_cur=1e-3,
+        lr_emb_cur=2e-3,
+        device=torch.device("cpu"),
+    )
+    assert opt_h.state[model_h.tok_emb.weight]["step"] == 1
+    assert model_h.blocks[0].attn.wq.step_count.item() == 4
+    mem_h = measure_iso_vram_memory(model_h, opt_h)
+    assert (
+        mem_h["linear_persistent_bytes"]
+        + mem_h["embedding_persistent_bytes"]
+        + mem_h["aux_persistent_bytes"]
+        == mem_h["persistent_bytes"]
+    )
+    assert mem_h["bytes_per_linear_param"] < 1.30
+
+    # 2. Verify rejecting invalid tied_adafactor_emb=True on hybrid_u1b_emb8bit
+    with pytest.raises(ValueError):
+        build_iso_vram_model(
+            IsoVRAMGPTConfig(mode="hybrid_u1b_emb8bit", tied_adafactor_emb=True),
+            lr_main=0.03,
+            device=torch.device("cpu"),
+        )
+
+    # 3. Smoke both modes via run_iso_vram_arm with micro_beta2_scale=True
+    for mode, lr, lr_emb in (
+        ("bf16_adam8bit", 1e-3, None),
+        ("hybrid_u1b_emb8bit", 0.03, 2e-3),
+    ):
+        res = run_iso_vram_arm(
+            arm_id=f"smoke_{mode}",
+            mode=mode,
+            n_layers=2,
+            d_model=64,
+            n_heads=4,
+            steps=3,
+            batch_size=2,
+            micro_steps=4,
+            seq_len=32,
+            vocab_size=128,
+            lr_main=lr,
+            lr_aux=1e-3,
+            lr_emb=lr_emb,
+            beta2=0.95,
+            micro_beta2_scale=True,
+            use_triton=False,
+            tied_emb=True,
+            warmup_steps=1,
+            eval_every=3,
+            eval_batches=2,
+            eval_batch_size=2,
+            seed=42,
+            device=torch.device("cpu"),
+            train_data=train_data,
+            val_data=val_data,
+        )
+        assert res["sampler"] == "non_overlapping_epoch"
+        assert res["micro_beta2_scale"] is True
+        assert res["block_beta2"] ** 4 == pytest.approx(0.95, abs=1e-4)
+        m = res["memory"]
+        assert (
+            m["linear_persistent_bytes"] + m["embedding_persistent_bytes"] + m["aux_persistent_bytes"]
+            == m["persistent_bytes"]
+        )
+        if mode == "bf16_adam8bit":
+            assert 6.0 <= m["bytes_per_linear_param"] <= 6.10
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
+def test_adamw_fused_cuda_memory_savings() -> None:
+    dev = torch.device("cuda")
+
+    def _measure_peak_alloc(fused: bool) -> float:
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats(dev)
+        cfg = IsoVRAMGPTConfig(
+            vocab_size=256,
+            seq_len=128,
+            n_layers=6,
+            d_model=384,
+            n_heads=6,
+            mode="bf16_adamw",
+            grad_checkpoint=True,
+            int8_checkpoint=True,
+            seed=0,
+        )
+        model = build_iso_vram_model(cfg, lr_main=1e-3, device=dev)[0]
+        opt = torch.optim.AdamW(
+            model.parameters(),
+            lr=1e-3,
+            betas=(0.9, 0.95),
+            fused=fused,
+            foreach=(not fused),
+        )
+        x = torch.randint(0, 256, (4, 128), device=dev)
+        y = torch.randint(0, 256, (4, 128), device=dev)
+        for _ in range(2):
+            opt.zero_grad(set_to_none=True)
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                logits = model(x)
+                loss = torch.nn.functional.cross_entropy(logits.reshape(-1, 256).float(), y.reshape(-1))
+            loss.backward()
+            opt.step()
+            del logits, loss
+        torch.cuda.synchronize(dev)
+        peak_mib = torch.cuda.max_memory_allocated(dev) / (1024.0 * 1024.0)
+        del model, opt, x, y
+        torch.cuda.empty_cache()
+        return peak_mib
+
+    peak_foreach = _measure_peak_alloc(fused=False)
+    peak_fused = _measure_peak_alloc(fused=True)
+    assert peak_foreach - peak_fused > 25.0, (
+        f"Expected fused AdamW to save >25 MiB vs foreach, got foreach={peak_foreach:.1f}, fused={peak_fused:.1f}"
+    )
+
+    # Also verify bf16_adam8bit and hybrid_u1b_emb8bit run cleanly on CUDA with Triton
+    for mode, lr, lr_emb in (
+        ("bf16_adam8bit", 1e-3, None),
+        ("hybrid_u1b_emb8bit", 0.03, 2e-3),
+    ):
+        cfg = IsoVRAMGPTConfig(
+            vocab_size=256,
+            seq_len=64,
+            n_layers=2,
+            d_model=128,
+            n_heads=4,
+            mode=mode,
+            block_beta2=(0.95 ** 0.5) if mode == "hybrid_u1b_emb8bit" else 0.95,
+            grad_checkpoint=True,
+            int8_checkpoint=True,
+            use_triton=True,
+            tied_emb=True,
+            seed=1,
+        )
+        model, opt = build_iso_vram_model(cfg, lr_main=lr, lr_aux=1e-3, lr_emb=lr_emb, device=dev)
+        x = torch.randint(0, 256, (2, 64), device=dev)
+        y = torch.randint(0, 256, (2, 64), device=dev)
+        opt.zero_grad(set_to_none=True)
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+            logits = model(x)
+            loss = torch.nn.functional.cross_entropy(logits.reshape(-1, 256).float(), y.reshape(-1))
+        loss.backward()
+        assert torch.isfinite(loss)
+        opt.step()
+        del model, opt, x, y, logits, loss
+        torch.cuda.empty_cache()
+
+
 
