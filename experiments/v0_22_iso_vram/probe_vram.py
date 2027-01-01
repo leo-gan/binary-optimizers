@@ -32,8 +32,8 @@ from experiments.v0_22_iso_vram.model import (  # noqa: E402
 )
 
 RESULTS_DIR = REPO_ROOT / "results" / "v0_22_iso_vram"
-OUT_JSON = RESULTS_DIR / "phase0_vram_probe.json"
-OUT_MD = RESULTS_DIR / "PHASE0_VRAM_MAP.md"
+OUT_JSON = RESULTS_DIR / "rev2_phase1_vram_probe.json"
+OUT_MD = RESULTS_DIR / "REV2_PHASE1_VRAM_MAP.md"
 
 
 def query_nvidia_smi_proc_mib() -> float | None:
@@ -464,6 +464,76 @@ def render_markdown(data: dict[str, Any]) -> str:
         ],
         [850, 7300],
     )
+    # 3-Tier Capacity Multiplier Summary
+    def _mult(a: dict[str, Any] | None, b: dict[str, Any] | None, key: str) -> str:
+        if not a or not b or not b.get(key):
+            return "—"
+        return f"{float(a[key]) / float(b[key]):.2f}×"
+
+    def add_mult_table(title: str, base_arm: str, arm_names: list[str], caps: list[int]) -> None:
+        lines.append(f"## {title}")
+        lines.append("")
+        lines.append(
+            "| Cap (MiB) | Method | Lin Params | vs. `AdamW` (lin) | vs. `AF+SR` (lin) | Tot Params | vs. `AdamW` (tot) | vs. `AF+SR` (tot) |"
+        )
+        lines.append("|---:|---|---:|---:|---:|---:|---:|---:|")
+        af_key = "bf16_adafactor" if base_arm == "bf16_adamw" else "v32k_bf16_adafactor_tied"
+        for cap in caps:
+            base_fit = data["best_fits"].get(base_arm, {}).get(str(cap))
+            af_fit = data["best_fits"].get(af_key, {}).get(str(cap))
+            for name in arm_names:
+                fit = data["best_fits"].get(name, {}).get(str(cap))
+                if fit is None:
+                    lines.append(f"| {cap} | `{name}` | *no fit* | — | — | — | — | — |")
+                    continue
+                lines.append(
+                    f"| {cap} | `{name}` | {fmt_params(fit['n_linear_params'])} | "
+                    f"{_mult(fit, base_fit, 'n_linear_params')} | {_mult(fit, af_fit, 'n_linear_params')} | "
+                    f"{fmt_params(fit['n_total_params'])} | "
+                    f"{_mult(fit, base_fit, 'n_total_params')} | {_mult(fit, af_fit, 'n_total_params')} |"
+                )
+        lines.append("")
+
+    add_mult_table(
+        "3. 3-Tier Capacity Multiplier Summary (`V=256`)",
+        "bf16_adamw",
+        ["bf16_adamw", "ternary_ste_adamw", "bf16_adam8bit", "bf16_adafactor", "unified_1b", "unified_1b_micro2"],
+        [640, 1024, 7300],
+    )
+    add_mult_table(
+        "4. 3-Tier Capacity Multiplier Summary (`V=32,000`, all tied, `B_micro=2x4`)",
+        "v32k_bf16_adamw_tied",
+        [
+            "v32k_bf16_adamw_tied",
+            "v32k_ternary_ste_tied",
+            "v32k_bf16_adam8bit_tied",
+            "v32k_bf16_adafactor_tied",
+            "v32k_unified_1b_tied",
+            "v32k_hybrid_u1b_emb8bit",
+        ],
+        [850, 7300],
+    )
+
+    # CUDA context overhead summary across all successful probes
+    ctx_deltas = [
+        float(v["nvml_proc_mib"]) - float(v["peak_reserved_mib"])
+        for v in data.get("cache", {}).values()
+        if isinstance(v, dict)
+        and v.get("status") == "ok"
+        and v.get("nvml_proc_mib") is not None
+        and v.get("peak_reserved_mib") is not None
+    ]
+    if ctx_deltas:
+        import statistics
+
+        lines.append("## 5. CUDA Context Overhead (`NVML RSS - Peak Reserved`)")
+        lines.append("")
+        lines.append(f"- **Measured probes:** `{len(ctx_deltas)}`")
+        lines.append(f"- **Min:** `{min(ctx_deltas):+.1f} MiB`")
+        lines.append(f"- **Median:** `{statistics.median(ctx_deltas):+.1f} MiB`")
+        lines.append(f"- **Max:** `{max(ctx_deltas):+.1f} MiB`")
+        lines.append("")
+
     lines.append(
         "*`n/a*` indicates NVML PID lookup returned empty and `--require-nvml` was not set.*"
     )
@@ -472,7 +542,10 @@ def render_markdown(data: dict[str, Any]) -> str:
 
 
 def run_controller(args: argparse.Namespace) -> int:
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out_json = Path(args.out_json)
+    out_md = Path(args.out_md)
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_md.parent.mkdir(parents=True, exist_ok=True)
     ladder = make_geometry_ladder()
     arms = define_arms()
 
@@ -481,9 +554,9 @@ def run_controller(args: argparse.Namespace) -> int:
         arms = [a for a in arms if a["name"] in wanted]
 
     cache: dict[str, dict[str, Any]] = {}
-    if OUT_JSON.exists() and not args.no_cache:
+    if out_json.exists() and not args.no_cache:
         try:
-            old = json.loads(OUT_JSON.read_text(encoding="utf-8"))
+            old = json.loads(out_json.read_text(encoding="utf-8"))
             cache = old.get("cache", {})
         except (OSError, json.JSONDecodeError):
             cache = {}
@@ -493,11 +566,10 @@ def run_controller(args: argparse.Namespace) -> int:
     env["PYTORCH_CUDA_ALLOC_CONF"] = alloc_conf
 
     def probe_rung(arm: dict[str, Any], idx: int) -> dict[str, Any]:
-        key = f"{arm['name']}::{idx}"
-        if key in cache and cache[key].get("status") in ("ok", "oom", "host_ram_skip"):
-            return cache[key]
-
         row = ladder[idx]
+        key = f"{arm['name']}::{row['n_layers']}L_d{row['d_model']}_h{row['n_heads']}"
+        if key in cache and cache[key].get("status") in ("ok", "oom", "host_ram_skip"):
+            return {**row, **cache[key]}
         avail_mib = get_host_mem_available_mib()
         need_mib = estimate_cpu_init_mib(
             arm["mode"], row["n_linear_params"], arm["vocab_size"], row["d_model"]
@@ -561,7 +633,7 @@ def run_controller(args: argparse.Namespace) -> int:
                     **row,
                 }
             else:
-                res = json.loads(lines[-1])
+                res = {**row, **json.loads(lines[-1])}
                 res["probe_wall_s"] = round(wall_s, 1)
         except subprocess.TimeoutExpired:
             res = {"status": "timeout", "reason": f"exceeded {args.timeout_s}s", **row}
@@ -584,14 +656,31 @@ def run_controller(args: argparse.Namespace) -> int:
 
     best_fits: dict[str, dict[str, Any]] = {}
     first_failing: dict[str, dict[str, Any]] = {}
-    if OUT_JSON.exists() and not args.no_cache and args.only_arms:
+    if out_json.exists() and not args.no_cache and args.only_arms:
         try:
-            old_data = json.loads(OUT_JSON.read_text(encoding="utf-8"))
+            old_data = json.loads(out_json.read_text(encoding="utf-8"))
             best_fits = old_data.get("best_fits", {})
             first_failing = old_data.get("first_failing", {})
         except (OSError, json.JSONDecodeError):
             best_fits = {}
             first_failing = {}
+
+    gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none"
+
+    def save_snapshot() -> None:
+        payload: dict[str, Any] = {
+            "gpu": gpu_name,
+            "torch": torch.__version__,
+            "triton": triton.__version__,
+            "alloc_conf": alloc_conf,
+            "require_nvml": bool(args.require_nvml),
+            "arms": arms,
+            "best_fits": best_fits,
+            "first_failing": first_failing,
+            "cache": cache,
+        }
+        out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        out_md.write_text(render_markdown(payload), encoding="utf-8")
 
     for arm in arms:
         name = arm["name"]
@@ -615,10 +704,12 @@ def run_controller(args: argparse.Namespace) -> int:
                 else:
                     best_fits[name][str(cap)] = None
                     first_failing[name][str(cap)] = r_lo
+                    save_snapshot()
                     continue
             else:
                 best_fits[name][str(cap)] = None
                 first_failing[name][str(cap)] = r_lo
+                save_snapshot()
                 continue
 
             best_idx = lo
@@ -651,21 +742,10 @@ def run_controller(args: argparse.Namespace) -> int:
                     f"alloc={best_res['peak_alloc_mib']} ms={best_res['step_ms_median']}",
                     flush=True,
                 )
+            save_snapshot()
 
-    data: dict[str, Any] = {
-        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none",
-        "torch": torch.__version__,
-        "triton": triton.__version__,
-        "alloc_conf": alloc_conf,
-        "require_nvml": bool(args.require_nvml),
-        "arms": arms,
-        "best_fits": best_fits,
-        "first_failing": first_failing,
-        "cache": cache,
-    }
-    OUT_JSON.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    OUT_MD.write_text(render_markdown(data), encoding="utf-8")
-    print(f"\nSaved:\n  {OUT_JSON}\n  {OUT_MD}", flush=True)
+    save_snapshot()
+    print(f"\nSaved:\n  {out_json}\n  {out_md}", flush=True)
     return 0
 
 
@@ -685,6 +765,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--tied-adafactor-emb", action="store_true")
     p.add_argument("--micro-beta2-scale", action="store_true")
     p.add_argument("--require-nvml", action="store_true")
+    p.add_argument("--out-json", type=Path, default=OUT_JSON)
+    p.add_argument("--out-md", type=Path, default=OUT_MD)
     p.add_argument("--timeout-s", type=int, default=240)
     p.add_argument("--only-arms", type=str, default="")
     p.add_argument("--no-cache", action="store_true")
