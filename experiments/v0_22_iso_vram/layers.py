@@ -13,6 +13,7 @@ from experiments.v0_21_nextgen_ternary.layers import (
     UnifiedInt8AdafactorLinear,
     _clip_layer_grad_flat,
 )
+from experiments.v0_22_iso_vram.optim_8bit import BlockwiseAdamW8bit
 
 __all__ = [
     "FusedLinear",
@@ -20,6 +21,7 @@ __all__ = [
     "BF16AdafactorTritonLinear",
     "TernarySTEAdamWLinear",
     "TiedBF16AdafactorEmbedding",
+    "BlockwiseAdamW8bit",
     "stochastic_round_bf16_i32",
 ]
 
